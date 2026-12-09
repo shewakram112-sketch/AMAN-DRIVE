@@ -4,6 +4,8 @@ import argparse
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import re
+from time import monotonic
+from uuid import uuid4
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -86,6 +88,24 @@ class PreviewHandler(SimpleHTTPRequestHandler):
             self.send_error(403)
             return
 
+        trace_id = (
+            uuid4().hex[:12]
+            if self.server.trace_login and path == "/admin/auth/login"
+            else None
+        )
+        started = monotonic()
+
+        def trace(event, status=None, render_id=None):
+            if trace_id is None:
+                return
+            line = f"admin-login {trace_id} {event} elapsed={monotonic() - started:.3f}s"
+            if status is not None:
+                line += f" status={status}"
+            if render_id and re.fullmatch(r"[a-zA-Z0-9-]{1,80}", render_id):
+                line += f" render_id={render_id}"
+            print(line, flush=True)
+
+        trace("reading-upload")
         body = None
         if self.command == "POST":
             length = self.headers.get("Content-Length", "0")
@@ -93,6 +113,10 @@ class PreviewHandler(SimpleHTTPRequestHandler):
                 self.send_error(413)
                 return
             body = self.rfile.read(int(length))
+            if len(body) != int(length):
+                trace("incomplete-upload")
+                self.send_error(400, "Incomplete request body")
+                return
 
         # Forward just the application headers to the fixed HTTPS backend.
         # The preview gateway's cookies and the browser's Origin stay here.
@@ -105,16 +129,19 @@ class PreviewHandler(SimpleHTTPRequestHandler):
         if target.query:
             url += "?" + target.query
         request = Request(url, data=body, headers=headers, method=self.command)
+        trace("waiting-for-render")
         try:
             try:
                 response = build_opener(NoRedirect()).open(request, timeout=45)
             except HTTPError as error:
                 response = error
             with response:
+                trace("render-headers", response.status, response.headers.get("rndr-id"))
                 if 300 <= response.status < 400:
                     self.send_error(502, "Unexpected upstream redirect")
                     return
                 data = response.read(MAX_RESPONSE + 1)
+                trace("render-body-complete", response.status)
                 if len(data) > MAX_RESPONSE:
                     self.send_error(502, "Upstream response too large")
                     return
@@ -125,7 +152,11 @@ class PreviewHandler(SimpleHTTPRequestHandler):
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
                 self.wfile.write(data)
+                trace("response-sent", response.status)
+        except (BrokenPipeError, ConnectionResetError):
+            trace("connection-closed")
         except (URLError, TimeoutError):
+            trace("render-transport-error")
             self.send_error(502, "Render API unavailable")
 
 
@@ -133,6 +164,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--origin", required=True, help="Exact private HTTPS preview origin")
     parser.add_argument("--port", type=int, default=3000)
+    parser.add_argument("--trace-login", action="store_true", help="Log only timing, response status, and request IDs")
     args = parser.parse_args()
     origin = urlsplit(args.origin)
     if (
@@ -150,6 +182,7 @@ def main():
 
     with ThreadingHTTPServer(("0.0.0.0", args.port), handler) as server:
         server.preview_origin = args.origin
+        server.trace_login = args.trace_login
         server.serve_forever()
 
 

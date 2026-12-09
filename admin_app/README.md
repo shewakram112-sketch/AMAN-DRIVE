@@ -57,6 +57,13 @@ deployment that calls Render directly, configure `ADMIN_WEB_ORIGINS` on Render
 as described above. The default direct API URL also remains available for
 Android.
 
+For a login timeout, start the preview server with `--trace-login` and
+capture its standard output. Each trace shows elapsed time at upload read,
+upstream response headers and body, and the final write to the preview client.
+When available, the Render request ID can be matched to the Render dashboard
+logs. The trace omits request and response bodies, passwords, authenticator
+codes, and bearer tokens.
+
 ## Admin workflows
 
 - **Driver applications** lists pending submissions. Open an application to
