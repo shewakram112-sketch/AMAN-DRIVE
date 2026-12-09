@@ -35,6 +35,28 @@ Without an override, the app uses the existing AMAN DRIVE Render API.
 email, password, and six-digit authenticator code. The backend grants the same
 permissions and session lifetime as the existing admin panel.
 
+## Private Cloud Preview
+
+When the Render service cannot yet allow the preview origin, serve the Admin
+build and its API under the same private preview URL. The preview server
+forwards only the Admin API paths and the health check to the fixed Render
+HTTPS endpoint. It passes the admin bearer token and JSON body to Render,
+does not forward preview cookies, and keeps API responses out of caches.
+
+From `admin_app/`, substitute the HTTPS origin shown for port 3000 in the
+current Cloud environment:
+
+```sh
+PREVIEW_ORIGIN=https://b3adacf173048191b11b3ae30fbb1384--3000--preview.chatgpt.site
+flutter build web --pwa-strategy=none --dart-define=API_BASE_URL="$PREVIEW_ORIGIN/_admin_api"
+python tools/serve_preview.py --origin "$PREVIEW_ORIGIN" --port 3000
+```
+
+Use this server behind the authenticated Cloud Preview. For a standalone web
+deployment that calls Render directly, configure `ADMIN_WEB_ORIGINS` on Render
+as described above. The default direct API URL also remains available for
+Android.
+
 ## Admin workflows
 
 - **Driver applications** lists pending submissions. Open an application to
