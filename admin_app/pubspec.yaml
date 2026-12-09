@@ -1,0 +1,23 @@
+name: aman_drive_admin
+description: The standalone AMAN DRIVE administration app.
+publish_to: none
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.14.0
+  flutter: ">=3.50.2"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  file_picker: ^13.3.3
+  http: ^1.6.0
+  material_ui: ^1.13.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
