@@ -1,4 +1,6 @@
+import os
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from fastapi.responses import FileResponse
 
@@ -42,7 +44,35 @@ def health():
 
 from fastapi.middleware.cors import CORSMiddleware
 
-app.add_middleware(CORSMiddleware, allow_origins=['https://expert-spoon-jrgrxqgx74rp2476-3000.app.github.dev', 'https://expert-spoon-jrgrxqgx74rp2476-8082.app.github.dev', 'https://expert-spoon-jrgrxqgx74rp2476-8083.app.github.dev'], allow_methods=['POST', 'GET', 'PUT'], allow_headers=['Content-Type', 'Authorization'])
+def admin_web_origins():
+    origins = []
+    for value in os.getenv("ADMIN_WEB_ORIGINS", "").split(","):
+        origin = value.strip().rstrip("/")
+        if not origin:
+            continue
+        url = urlsplit(origin)
+        if (
+            url.scheme != "https" or not url.hostname
+            or url.username is not None or url.password is not None
+            or origin != f"https://{url.netloc}" or "*" in url.netloc
+            or any(character.isspace() for character in origin)
+        ):
+            raise ValueError("ADMIN_WEB_ORIGINS requires exact HTTPS origins")
+        origins.append(origin)
+    return origins
+
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "https://expert-spoon-jrgrxqgx74rp2476-3000.app.github.dev",
+        "https://expert-spoon-jrgrxqgx74rp2476-8082.app.github.dev",
+        "https://expert-spoon-jrgrxqgx74rp2476-8083.app.github.dev",
+        *admin_web_origins(),
+    ],
+    allow_methods=["POST", "GET", "PUT"],
+    allow_headers=["Content-Type", "Authorization"],
+)
 
 
 @app.get("/account-deletion", include_in_schema=False)

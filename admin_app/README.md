@@ -15,9 +15,20 @@ flutter run --dart-define=API_BASE_URL=https://your-aman-drive-api.example
 
 For Android use an attached device or emulator. Production APKs and app
 bundles require a separate Android signing configuration. Use `-d chrome` for web and
-`flutter build web` to build the static site. A web deployment requires its
-exact HTTPS origin in the existing backend's CORS configuration. This branch
-adds the app only. Mobile requests do not depend on browser CORS.
+`flutter build web` to build the static site. For a cross-origin deployment,
+set `ADMIN_WEB_ORIGINS` on the API service to a comma-separated list of exact
+HTTPS web origins and deploy the backend from a revision that supports that
+setting. For this Cloud Preview, the origin is:
+
+```text
+https://b3adacf173048191b11b3ae30fbb1384--3000--preview.chatgpt.site
+```
+
+After deployment, an `OPTIONS` request to `/admin/auth/login` with that origin,
+`Access-Control-Request-Method: POST`, and
+`Access-Control-Request-Headers: content-type` should return HTTP 200 and echo
+the origin in `Access-Control-Allow-Origin`. Mobile requests do not depend on
+browser CORS.
 
 Without an override, the app uses the existing AMAN DRIVE Render API.
 `API_BASE_URL` must be HTTPS. Use an already provisioned admin account with its
