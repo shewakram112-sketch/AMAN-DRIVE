@@ -41,3 +41,39 @@ permissions and session lifetime as the existing admin panel.
 Use staging accounts and synthetic driver documents for manual acceptance
 testing. Flutter tests cover the sign-in and review flows against mocked HTTP
 responses and exercise the existing pricing and commission screens.
+
+## Android APK and device testing
+
+1. Install Android Studio and use **SDK Manager** to install Android SDK
+   Platform 36, Build-Tools, Platform-Tools, and Android SDK Command-line
+   Tools. Install the side-by-side NDK version shown in
+   `flutter doctor -v` or requested by Gradle. The tested Flutter 3.50.2 SDK
+   declares `28.2.13676358`. The Android build uses Java 17-compatible
+   bytecode. Use Android Studio's bundled JDK unless Flutter reports an
+   incompatible Java version.
+2. Verify the SDK path in Android Studio. If Flutter does not detect the SDK,
+   configure that path, then review and accept the Android SDK licenses.
+
+   ```sh
+   flutter config --android-sdk /path/to/Android/Sdk
+   flutter doctor --android-licenses
+   flutter doctor -v
+   ```
+
+3. From `admin_app/`, build a debug APK against a staging HTTPS backend.
+   Enable USB debugging on a device and authorize your computer, or create
+   and boot an emulator from Android Studio's Device Manager.
+
+   ```sh
+   flutter pub get
+   flutter build apk --debug --dart-define=API_BASE_URL=https://your-staging-api.example
+   adb devices -l
+   adb -s DEVICE_SERIAL install -r build/app/outputs/flutter-apk/app-debug.apk
+   ```
+
+4. Verify that both apps appear on the phone and can be launched separately.
+   In the Admin app, check authenticator sign-in, each permission group,
+   document preview and PDF saving, driver approval, account deletion,
+   pricing, daily totals, payment recording, and sign-out. Exercise writes
+   on staging records. For release distribution configure an Admin-specific
+   signing key and verify the signed build separately.
