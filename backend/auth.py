@@ -8,7 +8,7 @@ from urllib.error import URLError
 from urllib.request import Request, urlopen
 
 import psycopg
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Response
 from psycopg.rows import dict_row
 from pydantic import BaseModel, Field
 
@@ -171,6 +171,64 @@ def token_digest(token):
     return hashlib.sha256(value.encode()).hexdigest()
 
 
+DEV_SESSION_PREFIX = "dev-test:"
+
+
+def dev_login_key():
+    key = os.getenv("DEV_LOGIN_KEY", "")
+    if os.getenv("AUTH_MODE") == "development" and 32 <= len(key) <= 256:
+        return key
+    return None
+
+
+def require_dev_login(key):
+    expected = dev_login_key()
+    if expected is None:
+        raise HTTPException(404, "Not found")
+    if not hmac.compare_digest(key.encode(), expected.encode()):
+        raise HTTPException(401, "Invalid test login key")
+    require_auth_mode()
+
+
+def reject_disabled_dev_session(token):
+    if token.startswith(DEV_SESSION_PREFIX) and dev_login_key() is None:
+        raise HTTPException(401, "Test login is disabled")
+
+
+class DevLoginRequest(BaseModel):
+    key: str = Field(min_length=1, max_length=256)
+    role: Literal["customer", "driver"]
+
+
+@router.post("/dev-login", include_in_schema=False)
+def dev_login(body: DevLoginRequest, response: Response):
+    require_dev_login(body.key)
+    response.headers["Cache-Control"] = "no-store"
+    phone = os.getenv("DEV_DRIVER_PHONE" if body.role == "driver" else "DEV_TEST_PHONE")
+    if not phone and body.role == "driver":
+        phone = os.getenv("DEV_TEST_PHONE")
+    with connect_db() as conn:
+        user = conn.execute(
+            """
+            SELECT users.id FROM users
+            JOIN user_roles ON user_roles.user_id = users.id
+            WHERE users.phone = %s AND user_roles.role = %s
+            """,
+            (phone, body.role),
+        ).fetchone()
+        if user is None:
+            raise HTTPException(403, "Test account is not provisioned for this role")
+        token = DEV_SESSION_PREFIX + secrets.token_urlsafe(32)
+        conn.execute(
+            """
+            INSERT INTO auth_sessions (token_hash, user_id, expires_at)
+            VALUES (%s, %s, NOW() + INTERVAL '1 hour')
+            """,
+            (token_digest(token), user[0]),
+        )
+    return {"access_token": token}
+
+
 @router.post("/verify-otp")
 def verify_otp(body: VerifyRequest):
     return _verify_otp(body)
@@ -288,6 +346,7 @@ def admin_token_hash(token):
 def current_admin(credentials=Depends(bearer)):
     if credentials is None or len(credentials.credentials) > 128:
         raise HTTPException(401, "Admin sign-in required")
+    reject_disabled_dev_session(credentials.credentials)
     with connect_db() as conn, conn.cursor(row_factory=dict_row) as cur:
         cur.execute(
             """
@@ -316,6 +375,7 @@ def current_user(
             headers={"WWW-Authenticate": "Bearer"},
         )
 
+    reject_disabled_dev_session(credentials.credentials)
     with connect_db() as conn:
         user = conn.execute(
             """

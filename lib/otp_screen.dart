@@ -8,6 +8,14 @@ import 'driver_application_screen.dart';
 import 'ride_api.dart';
 import 'ride_screen.dart';
 
+Future<Widget> signedInRideScreen(RideApi api, String role) async {
+  final driver = role == 'driver';
+  if (driver && !await api.isApprovedDriver()) {
+    return DriverApplicationScreen(accessToken: api.token);
+  }
+  return RideScreen(api: api, driver: driver);
+}
+
 class OtpScreen extends StatefulWidget {
   final String phone;
   final String role;
@@ -97,14 +105,11 @@ class _OtpScreenState extends State<OtpScreen> {
       final api = _session ?? await _verifySession();
       if (!mounted) return;
       _session = api;
-      final driver = widget.role == 'driver';
-      final approved = driver && await api.isApprovedDriver();
+      final destination = await signedInRideScreen(api, widget.role);
       if (!mounted) return;
       Navigator.of(context).pushReplacement(
         MaterialPageRoute<void>(
-          builder: (_) => driver && !approved
-              ? DriverApplicationScreen(accessToken: api.token)
-              : RideScreen(api: api, driver: driver),
+          builder: (_) => destination,
         ),
       );
     } catch (error) {

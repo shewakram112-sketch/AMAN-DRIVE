@@ -2,7 +2,7 @@ from pathlib import Path
 
 from fastapi.responses import FileResponse
 
-from auth import connect_db, router as auth_router
+from auth import connect_db, dev_login_key, router as auth_router
 
 import psycopg
 from fastapi import FastAPI, HTTPException
@@ -42,7 +42,16 @@ def health():
 
 from fastapi.middleware.cors import CORSMiddleware
 
-app.add_middleware(CORSMiddleware, allow_origins=['https://expert-spoon-jrgrxqgx74rp2476-3000.app.github.dev', 'https://expert-spoon-jrgrxqgx74rp2476-8082.app.github.dev', 'https://expert-spoon-jrgrxqgx74rp2476-8083.app.github.dev'], allow_methods=['POST', 'GET', 'PUT'], allow_headers=['Content-Type', 'Authorization'])
+app.add_middleware(
+    CORSMiddleware,
+    allow_origin_regex=(
+        r"http://(?:localhost|127\.0\.0\.1)(?::[0-9]+)?"
+        if dev_login_key() is not None else None
+    ),
+    allow_origins=['https://expert-spoon-jrgrxqgx74rp2476-3000.app.github.dev', 'https://expert-spoon-jrgrxqgx74rp2476-8082.app.github.dev', 'https://expert-spoon-jrgrxqgx74rp2476-8083.app.github.dev'],
+    allow_methods=['POST', 'GET', 'PUT'],
+    allow_headers=['Content-Type', 'Authorization'],
+)
 
 
 @app.get("/account-deletion", include_in_schema=False)

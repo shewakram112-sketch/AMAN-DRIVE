@@ -50,6 +50,37 @@ Confirmed return bookings and automatic demand analysis are pending. The
 migrations include no tariffs. Previewing does not lock the booking price or
 create a commission ledger entry.
 
+## Direct sign-in in development
+
+Use a separate test backend and database with the project migrations applied.
+Set these variables on the test backend:
+
+- `AUTH_MODE=development` and a private `AUTH_SECRET`.
+- `DEV_LOGIN_KEY` to a private random key, for example one generated with
+  `openssl rand -hex 32`. Keep it out of Git and Flutter build arguments.
+- `DEV_TEST_PHONE` to the existing, dedicated test account's number in
+  `+923XXXXXXXXX` format. Give that user the `customer` role and provision
+  its admin permissions using the **Admin sign-in** instructions below.
+- For end-to-end bookings with a separate driver, set `DEV_DRIVER_PHONE` to an
+  existing test user with the `driver` role and a driver profile. Otherwise
+  driver sign-in uses `DEV_TEST_PHONE`. The test login respects the existing
+  driver approval status.
+
+For a local web test with the API listening on port 8000:
+
+```bash
+flutter run -d chrome --dart-define=ENABLE_DEV_LOGIN=true \
+  --dart-define=API_BASE_URL=http://localhost:8000
+```
+
+Choose Customer, Driver, or Admin and enter the test login key instead of an
+OTP. Accounts and permissions must already exist in the test database. Admin
+authenticator enrollment is required once when provisioning the test admin.
+Direct sessions expire after one hour. To return to OTP and invalidate direct
+sessions, unset `DEV_LOGIN_KEY`, restart the test backend, and run Flutter
+without `ENABLE_DEV_LOGIN`. Release builds always show the standard sign-in
+screens, and the production `AUTH_MODE=spext` disables direct sign-in.
+
 ## Admin sign-in
 
 Apply migrations through `025_admin_totp.sql` before opening the dashboard.

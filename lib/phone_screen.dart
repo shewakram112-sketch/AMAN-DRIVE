@@ -1,5 +1,6 @@
 import 'otp_screen.dart';
 import 'auth_api.dart';
+import 'ride_api.dart';
 
 import 'package:flutter/material.dart';
 
@@ -15,14 +16,67 @@ class _PhoneScreenState extends State<PhoneScreen> {
   final formKey = GlobalKey<FormState>();
   final phoneController = TextEditingController();
 
+  final _testKey = TextEditingController();
+  bool _testBusy = false;
+
+  Future<void> _testSignIn() async {
+    if (_testBusy || _testKey.text.isEmpty) return;
+    setState(() => _testBusy = true);
+    try {
+      final role = widget.role.toLowerCase();
+      final result = await AuthApi.devLogin(_testKey.text, role: role);
+      final api = RideApi(result['access_token'] as String);
+      final destination = await signedInRideScreen(api, role);
+      if (!mounted) return;
+      _testKey.clear();
+      Navigator.of(context).pushReplacement<void, void>(
+        MaterialPageRoute(builder: (_) => destination),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(error.toString())),
+      );
+    } finally {
+      if (mounted) setState(() => _testBusy = false);
+    }
+  }
+
   @override
   void dispose() {
     phoneController.dispose();
+    _testKey.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    if (AuthApi.devLoginEnabled) {
+      return Scaffold(
+        appBar: AppBar(title: Text('${widget.role} test sign in')),
+        body: SafeArea(
+          child: ListView(
+            padding: const EdgeInsets.all(24),
+            children: [
+              TextField(
+                controller: _testKey,
+                obscureText: true,
+                enableSuggestions: false,
+                autocorrect: false,
+                enabled: !_testBusy,
+                decoration: const InputDecoration(labelText: 'Test login key'),
+                onSubmitted: (_) => _testSignIn(),
+              ),
+              const SizedBox(height: 16),
+              FilledButton(
+                onPressed: _testBusy ? null : _testSignIn,
+                child: const Text('Sign in to test account'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
     return Scaffold(
       appBar: AppBar(title: Text('${widget.role} sign in')),
       body: SafeArea(

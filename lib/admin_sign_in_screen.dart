@@ -12,7 +12,8 @@ import 'ride_api.dart';
 Uri _adminEndpoint(String action) {
   final base = AuthApi.baseUrl.trim().replaceAll(RegExp(r'/+$'), '');
   final uri = Uri.parse('$base/admin/auth/$action');
-  if (uri.scheme != 'https' || uri.host.isEmpty || uri.userInfo.isNotEmpty) {
+  if ((uri.scheme != 'https' && !AuthApi.isLocalTestUrl(uri)) ||
+      uri.host.isEmpty || uri.userInfo.isNotEmpty) {
     throw Exception('Admin sign-in requires an HTTPS server address.');
   }
   return uri;
@@ -48,27 +49,10 @@ class _AdminSignInScreenState extends State<AdminSignInScreen> {
       _error = null;
     });
     try {
-      final response = await http
-          .post(
-            _adminEndpoint('login'),
-            headers: {'Content-Type': 'application/json'},
-            body: jsonEncode({
-              'email': _email.text.trim(),
-              'password': _password.text,
-              'code': _code.text.trim(),
-            }),
-          )
-          .timeout(const Duration(seconds: 15));
+      final data = AuthApi.devLoginEnabled
+          ? await AuthApi.devLogin(_password.text)
+          : await _normalLogin();
       if (!mounted) return;
-      if (response.statusCode == 401) {
-        throw Exception(
-          'Check your email, password and authenticator code, or try again later.',
-        );
-      }
-      if (response.statusCode != 200) {
-        throw Exception('Admin login is unavailable. Try again later.');
-      }
-      final data = jsonDecode(response.body) as Map<String, dynamic>;
       final token = data['access_token'] as String;
       _password.clear();
       _code.clear();
@@ -90,6 +74,29 @@ class _AdminSignInScreenState extends State<AdminSignInScreen> {
     }
   }
 
+  Future<Map<String, dynamic>> _normalLogin() async {
+    final response = await http
+        .post(
+          _adminEndpoint('login'),
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode({
+            'email': _email.text.trim(),
+            'password': _password.text,
+            'code': _code.text.trim(),
+          }),
+        )
+        .timeout(const Duration(seconds: 15));
+    if (response.statusCode == 401) {
+      throw Exception(
+        'Check your email, password and authenticator code, or try again later.',
+      );
+    }
+    if (response.statusCode != 200) {
+      throw Exception('Admin login is unavailable. Try again later.');
+    }
+    return jsonDecode(response.body) as Map<String, dynamic>;
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('Admin sign-in')),
@@ -104,43 +111,51 @@ class _AdminSignInScreenState extends State<AdminSignInScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  TextFormField(
-                    controller: _email,
-                    enabled: !_busy,
-                    keyboardType: TextInputType.emailAddress,
-                    autofillHints: const [AutofillHints.email],
-                    decoration: const InputDecoration(labelText: 'Admin email'),
-                    validator: (value) => (value ?? '').trim().isEmpty
-                        ? 'Enter your email.'
-                        : null,
-                  ),
+                  if (!AuthApi.devLoginEnabled)
+                    TextFormField(
+                      controller: _email,
+                      enabled: !_busy,
+                      keyboardType: TextInputType.emailAddress,
+                      autofillHints: const [AutofillHints.email],
+                      decoration: const InputDecoration(labelText: 'Admin email'),
+                      validator: (value) => (value ?? '').trim().isEmpty
+                          ? 'Enter your email.'
+                          : null,
+                    ),
                   TextFormField(
                     controller: _password,
                     enabled: !_busy,
                     obscureText: true,
                     autocorrect: false,
                     enableSuggestions: false,
-                    autofillHints: const [AutofillHints.password],
-                    decoration: const InputDecoration(labelText: 'Password'),
+                    autofillHints: AuthApi.devLoginEnabled
+                        ? null
+                        : const [AutofillHints.password],
+                    decoration: const InputDecoration(
+                      labelText: AuthApi.devLoginEnabled
+                          ? 'Test login key'
+                          : 'Password',
+                    ),
                     validator: (value) =>
                         (value ?? '').isEmpty ? 'Enter your password.' : null,
                     onFieldSubmitted: (_) => _signIn(),
                   ),
-                  TextFormField(
-                    controller: _code,
-                    enabled: !_busy,
-                    keyboardType: TextInputType.number,
-                    autofillHints: const [AutofillHints.oneTimeCode],
-                    maxLength: 6,
-                    decoration: const InputDecoration(
-                      labelText: 'Authenticator code',
+                  if (!AuthApi.devLoginEnabled)
+                    TextFormField(
+                      controller: _code,
+                      enabled: !_busy,
+                      keyboardType: TextInputType.number,
+                      autofillHints: const [AutofillHints.oneTimeCode],
+                      maxLength: 6,
+                      decoration: const InputDecoration(
+                        labelText: 'Authenticator code',
+                      ),
+                      validator: (value) =>
+                          RegExp(r'^[0-9]{6}$').hasMatch(value?.trim() ?? '')
+                          ? null
+                          : 'Enter the six-digit code.',
+                      onFieldSubmitted: (_) => _signIn(),
                     ),
-                    validator: (value) =>
-                        RegExp(r'^[0-9]{6}$').hasMatch(value?.trim() ?? '')
-                        ? null
-                        : 'Enter the six-digit code.',
-                    onFieldSubmitted: (_) => _signIn(),
-                  ),
                   const SizedBox(height: 16),
                   FilledButton(
                     onPressed: _busy ? null : _signIn,

@@ -13,7 +13,10 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Response
 from psycopg.rows import dict_row
 from pydantic import BaseModel, ConfigDict, Field
 
-from auth import admin_token_hash, bearer, connect_db, current_admin
+from auth import (
+    DEV_SESSION_PREFIX, admin_token_hash, bearer, connect_db, current_admin,
+    require_dev_login,
+)
 
 router = APIRouter(prefix="/admin/auth", tags=["Admin authentication"])
 EMAIL = re.compile(r"[^\s@]+@[^\s@]+\.[^\s@]+")
@@ -124,6 +127,39 @@ def login(response: Response, body: Any = Body()):
         "access_token": token,
         "can_review_drivers": row["can_review_drivers"],
         "can_manage_pricing": row["can_manage_pricing"],
+    }
+
+
+class DevAdminLogin(BaseModel):
+    key: str = Field(min_length=1, max_length=256)
+
+
+@router.post("/dev-login", include_in_schema=False)
+def dev_admin_login(body: DevAdminLogin, response: Response):
+    require_dev_login(body.key)
+    response.headers["Cache-Control"] = "no-store"
+    with connect_db() as conn, conn.cursor(row_factory=dict_row) as cur:
+        cur.execute(
+            """
+            SELECT admin.user_id, admin.can_review_drivers, admin.can_manage_pricing
+            FROM admin_credentials AS admin
+            JOIN users ON users.id = admin.user_id
+            WHERE users.phone = %s AND admin.totp_nonce IS NOT NULL
+            """,
+            (os.getenv("DEV_TEST_PHONE"),),
+        )
+        admin = cur.fetchone()
+        if admin is None:
+            raise HTTPException(403, "Test admin account is not provisioned")
+        token = DEV_SESSION_PREFIX + secrets.token_urlsafe(32)
+        cur.execute(
+            "INSERT INTO admin_sessions VALUES (%s, %s, NOW() + INTERVAL '1 hour')",
+            (admin_token_hash(token), admin["user_id"]),
+        )
+    return {
+        "access_token": token,
+        "can_review_drivers": admin["can_review_drivers"],
+        "can_manage_pricing": admin["can_manage_pricing"],
     }
 
 
