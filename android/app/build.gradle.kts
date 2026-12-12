@@ -1,6 +1,7 @@
+
 plugins {
     id("com.android.application")
-    // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
+    id("org.jetbrains.kotlin.android")
     id("dev.flutter.flutter-gradle-plugin")
 }
 
@@ -15,16 +16,9 @@ android {
     }
 
     defaultConfig {
-        // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
         applicationId = "com.example.aman_drive"
-        // You can update the following values to match your application needs.
-        // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion
         targetSdk = flutter.targetSdkVersion
-        // Uses the version code from pubspec.yaml. When using split APKs, 1000 * ABI_VERSION
-        // is added automatically by Flutter. (https://developer.android.com/studio/build/configure-apk-splits#configure-APK-versions)
-        // You can force using the value of versionCode by specifying the `-P force-version-code-ignoring-abi=true`
-        // flag during build.
         versionCode = flutter.versionCode
         versionName = flutter.versionName
     }
@@ -33,25 +27,49 @@ android {
         "AMAN_ANDROID_KEYSTORE",
         "AMAN_ANDROID_STORE_PASSWORD",
         "AMAN_ANDROID_KEY_ALIAS",
-        "AMAN_ANDROID_KEY_PASSWORD",
+        "AMAN_ANDROID_KEY_PASSWORD"
     )
-    val releaseSigningValues = releaseSigningVariables.associateWith { name ->
-        providers.environmentVariable(name).orNull?.takeIf { it.isNotBlank() }
-    }
-    val releaseSigning = if (releaseSigningValues.values.any { it != null }) {
-        val missing = releaseSigningVariables.filter { releaseSigningValues[it] == null }
-        require(missing.isEmpty()) {
-            "Set all Android release signing variables. Missing: ${missing.joinToString()}"
+
+    val releaseSigningValues =
+        releaseSigningVariables.associateWith { name ->
+            providers.environmentVariable(name)
+                .orNull
+                ?.takeIf { it.isNotBlank() }
         }
-        signingConfigs.create("release") {
-            storeFile = file(requireNotNull(releaseSigningValues["AMAN_ANDROID_KEYSTORE"]))
-            storePassword = releaseSigningValues["AMAN_ANDROID_STORE_PASSWORD"]
-            keyAlias = releaseSigningValues["AMAN_ANDROID_KEY_ALIAS"]
-            keyPassword = releaseSigningValues["AMAN_ANDROID_KEY_PASSWORD"]
+
+    val releaseSigning =
+        if (releaseSigningValues.values.any { it != null }) {
+
+            val missing = releaseSigningVariables.filter {
+                releaseSigningValues[it] == null
+            }
+
+            require(missing.isEmpty()) {
+                "Set all Android release signing variables. Missing: ${missing.joinToString()}"
+            }
+
+            signingConfigs.create("release") {
+                storeFile = file(
+                    requireNotNull(
+                        releaseSigningValues["AMAN_ANDROID_KEYSTORE"]
+                    )
+                )
+
+                storePassword = requireNotNull(
+                    releaseSigningValues["AMAN_ANDROID_STORE_PASSWORD"]
+                )
+
+                keyAlias = requireNotNull(
+                    releaseSigningValues["AMAN_ANDROID_KEY_ALIAS"]
+                )
+
+                keyPassword = requireNotNull(
+                    releaseSigningValues["AMAN_ANDROID_KEY_PASSWORD"]
+                )
+            }
+        } else {
+            null
         }
-    } else {
-        null
-    }
 
     buildTypes {
         release {
@@ -62,7 +80,8 @@ android {
 
 kotlin {
     compilerOptions {
-        jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
+        jvmTarget =
+            org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
     }
 }
 
