@@ -2,6 +2,18 @@ name: Build AMAN DRIVE Debug APK
 
 on:
   workflow_dispatch:
+    inputs:
+      api_base_url:
+        description: Render backend HTTPS URL
+        required: true
+        default: 'https://aman-drive-uiek.onrender.com'
+        type: string
+  push:
+    branches:
+      - main
+    paths:
+      - 'lib/api_config.dart'
+      - '.github/workflows/debug-apk.yml'
 
 jobs:
   build:
@@ -26,7 +38,9 @@ jobs:
         run: flutter pub get
 
       - name: Build Debug APK
-        run: flutter build apk --debug
+        env:
+          API_BASE_URL: ${{ github.event_name == 'workflow_dispatch' && inputs.api_base_url || 'https://aman-drive-uiek.onrender.com' }}
+        run: flutter build apk --debug --dart-define=API_BASE_URL="$API_BASE_URL"
 
       - name: Upload Debug APK
         uses: actions/upload-artifact@v4
