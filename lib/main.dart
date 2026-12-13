@@ -96,26 +96,11 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  const Icon(
-                    Icons.local_taxi_rounded,
-                    size: 88,
-                    color: Color(0xFF087F5B),
-                  ),
-                  const SizedBox(height: 20),
-                  const Text(
-                    'AMAN DRIVE',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: 34,
-                      fontWeight: FontWeight.bold,
-                      color: Color(0xFF075E45),
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  const Text(
-                    'Your journey starts here',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(fontSize: 18),
+                  Image.asset(
+                    'assets/images/aman_drive_logo.png',
+                    height: 210,
+                    fit: BoxFit.contain,
+                    semanticLabel: 'AMAN DRIVE',
                   ),
                   const SizedBox(height: 40),
                   const Text(
