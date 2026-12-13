@@ -14,6 +14,7 @@ on:
     paths:
       - 'lib/api_config.dart'
       - 'pubspec.yaml'
+      - 'assets/images/aman_drive_logo.png'
       - '.github/workflows/debug-apk.yml'
 
 jobs:
@@ -37,6 +38,14 @@ jobs:
 
       - name: Install Dependencies
         run: flutter pub get
+
+      - name: Normalize logo image for launcher icon
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y imagemagick
+          identify assets/images/aman_drive_logo.png
+          convert assets/images/aman_drive_logo.png -background black -alpha remove -alpha off -resize 1024x1024\! PNG24:assets/images/aman_drive_launcher.png
+          identify assets/images/aman_drive_launcher.png
 
       - name: Generate Android launcher icons
         run: dart run flutter_launcher_icons
