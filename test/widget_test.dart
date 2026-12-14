@@ -3,24 +3,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  testWidgets('Welcome opens separate admin credentials form', (tester) async {
-    await tester.pumpWidget(const MyApp());
-    await tester.pump(const Duration(seconds: 1));
-    final admin = find.text('Admin sign-in');
-    await tester.ensureVisible(admin);
-    await tester.tap(admin);
-    await tester.pumpAndSettle();
-    expect(find.text('Admin email'), findsOneWidget);
-    expect(find.text('Password'), findsOneWidget);
-    expect(find.text('Authenticator code'), findsOneWidget);
-    expect(find.text('Mobile number'), findsNothing);
-    await tester.tap(find.text('Sign in'));
-    await tester.pumpAndSettle();
-    expect(find.text('Enter your email.'), findsOneWidget);
-    expect(find.text('Enter your password.'), findsOneWidget);
-    expect(find.text('Enter the six-digit code.'), findsOneWidget);
-  });
-
   testWidgets('Welcome screen opens sign-in for either role', (tester) async {
     await tester.pumpWidget(const MyApp());
 
@@ -35,6 +17,7 @@ void main() {
     );
 
     await tester.pump(const Duration(seconds: 1));
+    expect(find.text('Admin sign-in'), findsNothing);
 
     expect(find.text('AMAN DRIVE'), findsOneWidget);
     expect(find.text('Choose how you want to continue'), findsOneWidget);

@@ -54,6 +54,11 @@ android {
     }
 
     buildTypes {
+        debug {
+            if (providers.environmentVariable("AMAN_SIDE_BY_SIDE").orNull == "true") {
+                applicationIdSuffix = ".trial"
+            }
+        }
         release {
             signingConfig = releaseSigning
         }
