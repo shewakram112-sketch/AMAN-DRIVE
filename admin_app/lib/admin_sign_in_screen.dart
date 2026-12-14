@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:material_ui/material_ui.dart';
@@ -26,6 +27,32 @@ class _AdminSignInScreenState extends State<AdminSignInScreen> {
   final _code = TextEditingController();
   bool _busy = false;
   String? _error;
+  bool _checking = true;
+  bool _ready = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _checkServer();
+  }
+
+  Future<void> _checkServer() async {
+    try {
+      final get = widget.client?.get ?? http.get;
+      final response = await get(
+        adminApiUri('/health'),
+      ).timeout(const Duration(seconds: 80));
+      if (!mounted) return;
+      if (response.statusCode == 200 &&
+          jsonDecode(response.body)['status'] == 'ok') {
+        _ready = true;
+      }
+    } catch (_) {
+      // A cold or unavailable backend must never trigger a login retry.
+    } finally {
+      if (mounted) setState(() => _checking = false);
+    }
+  }
 
   @override
   void dispose() {
@@ -36,7 +63,7 @@ class _AdminSignInScreenState extends State<AdminSignInScreen> {
   }
 
   Future<void> _signIn() async {
-    if (_busy || !_form.currentState!.validate()) return;
+    if (!_ready || _busy || !_form.currentState!.validate()) return;
     setState(() {
       _busy = true;
       _error = null;
@@ -51,7 +78,7 @@ class _AdminSignInScreenState extends State<AdminSignInScreen> {
           'password': _password.text,
           'code': _code.text.trim(),
         }),
-      ).timeout(const Duration(seconds: 15));
+      ).timeout(const Duration(seconds: 50));
       if (!mounted) return;
       if (response.statusCode == 401) {
         throw Exception(
@@ -75,6 +102,10 @@ class _AdminSignInScreenState extends State<AdminSignInScreen> {
           ),
         ),
       );
+    } on TimeoutException {
+      if (!mounted) return;
+      _code.clear();
+      setState(() => _error = 'Sign-in timed out. Try a new code.');
     } on Exception catch (error) {
       if (mounted) setState(() => _error = error.toString());
     } catch (_) {
@@ -135,7 +166,7 @@ class _AdminSignInScreenState extends State<AdminSignInScreen> {
                   const SizedBox(height: 12),
                   TextFormField(
                     controller: _code,
-                    enabled: !_busy,
+                    enabled: _ready && !_busy,
                     keyboardType: TextInputType.number,
                     autofillHints: const [AutofillHints.oneTimeCode],
                     maxLength: 6,
@@ -149,8 +180,18 @@ class _AdminSignInScreenState extends State<AdminSignInScreen> {
                     onFieldSubmitted: (_) => _signIn(),
                   ),
                   const SizedBox(height: 16),
+                  if (_checking)
+                    const Text('Connecting… Wait before entering your code.')
+                  else if (!_ready)
+                    OutlinedButton(
+                      onPressed: () {
+                        setState(() => _checking = true);
+                        _checkServer();
+                      },
+                      child: const Text('Server unavailable. Retry connection'),
+                    ),
                   FilledButton(
-                    onPressed: _busy ? null : _signIn,
+                    onPressed: !_ready || _busy ? null : _signIn,
                     child: Text(_busy ? 'Signing in…' : 'Sign in'),
                   ),
                   if (_error case final error?)

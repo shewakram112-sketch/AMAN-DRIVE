@@ -117,3 +117,17 @@ responses and exercise the existing pricing and commission screens.
    pricing, daily totals, payment recording, and sign-out. Exercise writes
    on staging records. For release distribution configure an Admin-specific
    signing key and verify the signed build separately.
+
+## Branch builds
+
+On pushes that change this app on `admin-app-development`, open GitHub Actions
+and select **AMAN DRIVE ADMIN Android**. After the checks pass, download
+`AMAN-DRIVE-ADMIN-debug`, extract the ZIP completely, and run
+`sha256sum -c SHA256SUMS` in the extracted folder before installing the APK.
+This is a test build. Disposable runner signing keys may change between builds.
+
+The default service follows the customer and driver app on main
+(`https://aman-drive-uiek.onrender.com`). Confirm the deployment with the
+operator before entering credentials. Sign-in checks `GET /health` first.
+Wait for the code field to become available, then enter a fresh code.
+Retrying the connection only repeats the health check.

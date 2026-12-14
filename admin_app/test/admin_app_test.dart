@@ -13,6 +13,7 @@ http.Response jsonResponse(Object data) => http.Response(
 );
 
 Future<void> signIn(WidgetTester tester) async {
+  await tester.pumpAndSettle();
   final fields = find.byType(TextFormField);
   await tester.enterText(fields.at(0), 'reviewer@example.test');
   await tester.enterText(fields.at(1), 'test-password');
@@ -21,11 +22,36 @@ Future<void> signIn(WidgetTester tester) async {
   await tester.pumpAndSettle();
 }
 
+http.Client readyClient(Future<http.Response> Function(http.Request) login) =>
+    MockClient((request) async {
+      if (request.url.path == '/health') return jsonResponse({'status': 'ok'});
+      return login(request);
+    });
+
 void main() {
+  testWidgets('connection retries never submit credentials', (tester) async {
+    var checks = 0;
+    final client = MockClient((request) async {
+      expect(request.method, 'GET');
+      expect(request.url.path, '/health');
+      expect(request.body, isEmpty);
+      if (++checks == 1) return http.Response('', 503);
+      return jsonResponse({'status': 'ok'});
+    });
+    await tester.pumpWidget(AmanDriveAdminApp(client: client));
+    await tester.pumpAndSettle();
+    final button = find.widgetWithText(FilledButton, 'Sign in');
+    expect(tester.widget<FilledButton>(button).onPressed, isNull);
+    await tester.tap(find.textContaining('Retry connection'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<FilledButton>(button).onPressed, isNotNull);
+    expect(checks, 2);
+  });
+
   testWidgets('invalid credentials leave the administrator on sign-in', (
     tester,
   ) async {
-    final client = MockClient((request) async {
+    final client = readyClient((request) async {
       expect(request.url.path, '/admin/auth/login');
       expect(request.url.scheme, 'https');
       expect(jsonDecode(request.body)['code'], '123456');
@@ -42,7 +68,7 @@ void main() {
     'pricing permission shows pricing tools and sign-out revokes the session',
     (tester) async {
       final paths = <String>[];
-      final client = MockClient((request) async {
+      final client = readyClient((request) async {
         paths.add(request.url.path);
         if (request.url.path == '/admin/auth/login') {
           return jsonResponse({
@@ -73,7 +99,7 @@ void main() {
     (tester) async {
       var approved = false;
       var deleted = false;
-      final client = MockClient((request) async {
+      final client = readyClient((request) async {
         if (request.url.path == '/admin/auth/login') {
           return jsonResponse({
             'access_token': 'reviewer-session',

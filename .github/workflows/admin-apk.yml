@@ -1,0 +1,48 @@
+name: AMAN DRIVE ADMIN Android
+on:
+  push:
+    branches: [admin-app-development]
+    paths:
+      - 'admin_app/**'
+      - '.github/workflows/admin-apk.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  admin:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: admin_app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: flutter pub get --enforce-lockfile
+      - run: flutter analyze
+      - run: flutter test
+      - run: flutter build apk --debug --no-pub
+      - name: Verify signed APK and record checksum
+        working-directory: admin_app/build/app/outputs/flutter-apk
+        run: |
+          signer=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          "$signer" verify app-debug.apk
+          mv app-debug.apk AMAN-DRIVE-ADMIN-debug.apk
+          sha256sum AMAN-DRIVE-ADMIN-debug.apk | tee SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AMAN-DRIVE-ADMIN-debug
+          path: |
+            admin_app/build/app/outputs/flutter-apk/AMAN-DRIVE-ADMIN-debug.apk
+            admin_app/build/app/outputs/flutter-apk/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 7

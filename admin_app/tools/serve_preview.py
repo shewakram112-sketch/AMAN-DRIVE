@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 
-RENDER_API = "https://aman-drive-cael.onrender.com"
+RENDER_API = "https://aman-drive-uiek.onrender.com"
 API_PREFIX = "/_admin_api"
 DRIVER = r"/admin/drivers/[0-9]+"
 PRICING = r"/admin/pricing"
@@ -132,7 +132,7 @@ class PreviewHandler(SimpleHTTPRequestHandler):
         trace("waiting-for-render")
         try:
             try:
-                response = build_opener(NoRedirect()).open(request, timeout=45)
+                response = build_opener(NoRedirect()).open(request, timeout=75 if path == "/health" else 45)
             except HTTPError as error:
                 response = error
             with response:

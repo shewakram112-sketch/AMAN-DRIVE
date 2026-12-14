@@ -70,7 +70,7 @@ prompts for the password, displays a private setup key for a time-based
 authenticator, and checks a six-digit code before saving. It revokes previous
 admin sessions for that user. Keep the setup key out of logs and chat.
 Use a unique password of at least 15 characters and an HTTPS API endpoint.
-From the welcome screen choose **Admin sign-in**. Admin sessions expire after
+Open the standalone [AMAN DRIVE ADMIN](admin_app/README.md) app. Admin sessions expire after
 one hour. Customer and driver OTP sessions grant no admin access. Existing
 OTP-based reviewers and pricing admins must be provisioned with the command
 before using the new dashboard. Admins enrolled before two-factor
