@@ -25,7 +25,12 @@ jobs:
       - name: Build standalone ARM64 test APK alongside the existing app
         env:
           AMAN_SIDE_BY_SIDE: 'true'
-        run: flutter build apk --debug --target-platform android-arm64 --split-per-abi --no-pub
+        run: |
+          set -o pipefail
+          flutter build apk --debug --target-platform android-arm64 --split-per-abi --no-pub 2>&1 | tee build.log || {
+            grep -Ei 'error|failed|^>|^e:|exception|could not|problem' build.log | head -15 | sed 's/^/::error::/'
+            exit 1
+          }
       - name: Check signature, Android 15 support and archive integrity
         run: |
           tools=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1 | xargs dirname)
