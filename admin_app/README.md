@@ -69,7 +69,7 @@ codes, and bearer tokens.
 - **Driver applications** lists pending submissions. Open an application to
   review its details, preview image documents, save PDFs, and approve or reject
   the submitted revision with a reason.
-- **Account deletion requests** is available from the driver applications
+- **Account deletion requests** is available from the dashboard and driver applications
   toolbar. A pending request can be completed after confirmation once no
   active ride is blocking it.
 - **Manage fares** edits fares and operating costs by booking mode and vehicle.
@@ -122,8 +122,8 @@ responses and exercise the existing pricing and commission screens.
 
 On pushes that change this app on `admin-app-development`, open GitHub Actions
 and select **AMAN DRIVE ADMIN Android**. After the checks pass, download
-`AMAN-DRIVE-ADMIN-debug`, extract the ZIP completely, and run
-`sha256sum -c SHA256SUMS` in the extracted folder before installing the APK.
+`AMAN-DRIVE-ADMIN-arm64.apk` directly on an ARM64 device. The file needs no
+extraction. Compare its SHA-256 with the Actions job summary before installing.
 This is a test build. Disposable runner signing keys may change between builds.
 
 The default service follows the customer and driver app on main

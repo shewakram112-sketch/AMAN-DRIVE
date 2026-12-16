@@ -87,6 +87,7 @@ void main() {
       expect(find.text('Manage fares'), findsOneWidget);
       expect(find.text('Daily driver report'), findsOneWidget);
       expect(find.text('Driver applications'), findsNothing);
+      expect(find.text('Account deletion requests'), findsNothing);
       await tester.tap(find.text('Sign out'));
       await tester.pumpAndSettle();
       expect(find.text('Admin sign-in'), findsOneWidget);
@@ -163,6 +164,12 @@ void main() {
       await tester.pumpWidget(AmanDriveAdminApp(client: client));
       await signIn(tester);
       expect(find.text('Manage fares'), findsNothing);
+      await tester.tap(find.text('Account deletion requests'));
+      await tester.pumpAndSettle();
+      expect(find.text('Account #19'), findsOneWidget);
+      expect(deleted, isFalse);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Driver applications'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Test Driver'));

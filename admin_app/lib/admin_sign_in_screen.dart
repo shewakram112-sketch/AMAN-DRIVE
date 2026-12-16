@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:material_ui/material_ui.dart';
 import 'package:http/http.dart' as http;
 
+import 'admin_account_deletion_screen.dart';
 import 'admin_applications_screen.dart';
 import 'admin_driver_api.dart';
 import 'admin_driver_report_screen.dart';
@@ -312,6 +313,21 @@ class _AdminDashboardState extends State<_AdminDashboard> {
                         ? null
                         : () => _open(
                             AdminApplicationsScreen(
+                              api: AdminDriverApi(
+                                widget.token,
+                                client: widget.client,
+                              ),
+                            ),
+                          ),
+                  ),
+                if (widget.canReviewDrivers)
+                  ListTile(
+                    title: const Text('Account deletion requests'),
+                    leading: const Icon(Icons.person_remove_outlined),
+                    onTap: _leaving
+                        ? null
+                        : () => _open(
+                            AdminAccountDeletionScreen(
                               api: AdminDriverApi(
                                 widget.token,
                                 client: widget.client,
