@@ -1,0 +1,61 @@
+name: Verify Admin release
+on:
+  push:
+    branches: [admin-app-development]
+    paths: ['admin_app/**', '.github/workflows/admin-release.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: admin_app
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: flutter pub get --enforce-lockfile
+      - run: flutter analyze
+      - run: flutter test
+      - name: Compile unsigned release
+        run: |
+          set -o pipefail
+          flutter build apk --release --target-platform android-arm64 --split-per-abi --no-pub --build-number="${GITHUB_RUN_NUMBER}" 2>&1 | tee build.log || {
+            tail -30 build.log | paste -sd ' ' | sed 's/^/::error::/'
+            exit 1
+          }
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk ADMIN-unsigned.apk
+      - name: Test signing with a disposable certificate
+        run: |
+          export ADMIN_STORE_PASSWORD=$(openssl rand -hex 32)
+          key="$RUNNER_TEMP/test.p12"
+          keytool -genkeypair -storetype PKCS12 -keystore "$key" -storepass:env ADMIN_STORE_PASSWORD -alias aman-admin -keyalg RSA -keysize 3072 -validity 2 -dname 'CN=Disposable CI test'
+          tools/sign_admin.sh ADMIN-unsigned.apk "$key" "$RUNNER_TEMP/test.apk"
+          sha256sum ADMIN-unsigned.apk >> "$GITHUB_STEP_SUMMARY"
+      - name: Exercise phone signing on the unmodified release
+        run: |
+          export PATH="$(dirname "$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)"):$PATH"
+          export HOME="$RUNNER_TEMP/phone"
+          mkdir -p "$HOME/storage/downloads" "$HOME/.aman-admin"
+          cp ADMIN-unsigned.apk "$HOME/storage/downloads/"
+          export PHONE_PASS=$(openssl rand -hex 32)
+          # Use a separate disposable identity for this password prompt test.
+          keytool -genkeypair -storetype PKCS12 -keystore "$HOME/.aman-admin/admin.p12" -storepass:env PHONE_PASS -alias aman-admin -keyalg RSA -validity 2 -dname 'CN=Phone test'
+          printf '%s\n' "$PHONE_PASS" | bash tools/phone-sign.sh "$(sha256sum ADMIN-unsigned.apk | cut -d' ' -f1)"
+      - uses: actions/upload-artifact@v7
+        with:
+          archive: false
+          path: admin_app/ADMIN-unsigned.apk
+          if-no-files-found: error
+          retention-days: 7

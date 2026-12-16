@@ -131,3 +131,20 @@ The default service follows the customer and driver app on main
 operator before entering credentials. Sign-in checks `GET /health` first.
 Wait for the code field to become available, then enter a fresh code.
 Retrying the connection only repeats the health check.
+
+## Release signing
+
+The Verify Admin release job builds an unsigned ARM64 APK and checks signing
+with a throwaway key. Only the unsigned file is uploaded. Verify the digest
+against the release job summary. Never install the unsigned input.
+
+On Android install Termux from F-Droid, run `termux-setup-storage` and
+`pkg install apksigner openjdk-21`. Download the input to Downloads under
+its original name. Run `bash phone-sign.sh SHA256` with the hex digest from
+the trusted build. The bundled default is specific to run 49702835692.
+Only enter NEW if no prior release key needs preserving. Save a strong
+password in your password manager. Back up the encrypted
+`~/.aman-admin/admin.p12` in a private vault before clearing Termux data.
+Use the same key for updates. Never send it to support or commit it.
+On Linux with Android SDK Build Tools use
+`bash tools/sign_admin.sh ADMIN-unsigned.apk /private/admin.p12 signed.apk`.
