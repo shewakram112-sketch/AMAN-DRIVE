@@ -186,6 +186,29 @@ Retrying the connection only repeats the health check.
    bash tools/sign_admin.sh ADMIN-unsigned.apk SHA256 /private/admin.p12 /private/signed.apk
    ```
 
-CI runs the unsigned preflight only. Both local routes verify the exact package,
+The build job runs the unsigned preflight. Both local routes verify the exact package,
 ARM64, SDK limits, archive integrity and 16 KB ZIP alignment, then check the
-signature normally and specifically for Android 15. No production key goes to CI.
+signature normally and specifically for Android 15. Only the optional signing job can use the configured Admin secrets.
+
+## Optional GitHub Admin signing
+
+The release stays unsigned until the repository variable
+`AMAN_ADMIN_CERT_SHA256` is configured. Leave it unset until the owner has
+approved and protected the `aman-admin-signing` environment. Restrict that
+environment to the exact branch `admin-app-development` and require a trusted
+reviewer. Review the workflow and signing script for the run commit before
+approving any deployment. This repository is public. Signed artifacts can
+be downloaded by users with Actions artifact access.
+
+Keep a separate encrypted backup under owner control. GitHub Secrets cannot
+be read back. The environment needs `AMAN_ADMIN_P12_BASE64` (single-line
+base64 of the existing PKCS12) and `AMAN_ADMIN_P12_PASSWORD` (single-line
+password shared by the store and alias `aman-admin`). Never put these in
+repository variables, commits, logs or chat. The public certificate SHA-256
+goes in the repository variable as 64 hex digits without separators, last.
+Do not use an APK digest for the certificate fingerprint.
+
+Run **Verify Admin release** on the Admin branch or re-run all jobs on an
+approved commit. Check that the sign job passed and download only
+`AMAN-DRIVE-ADMIN-release.apk` for installation. A skipped sign job means
+there is no signed release. Play Protect can still warn.
