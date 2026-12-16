@@ -34,7 +34,7 @@ jobs:
         run: |
           set -o pipefail
           flutter build apk --debug --target-platform android-arm64 --split-per-abi --no-pub 2>&1 | tee build.log || {
-            tail -35 build.log | sed 's/^/::error::/'
+            sed -n '/What went wrong/,+19p' build.log | tail -20 | paste -sd ' ' | sed 's/^/::error::/'
             exit 1
           }
       - name: Verify standalone Admin APK for Android 15
