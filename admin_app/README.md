@@ -132,19 +132,60 @@ operator before entering credentials. Sign-in checks `GET /health` first.
 Wait for the code field to become available, then enter a fresh code.
 Retrying the connection only repeats the health check.
 
-## Release signing
+## Release signing with an existing key
 
-The Verify Admin release job builds an unsigned ARM64 APK and checks signing
-with a throwaway key. Only the unsigned file is uploaded. Verify the digest
-against the release job summary. Never install the unsigned input.
+1. In GitHub Actions open a successful **Verify Admin release** run on
+   `admin-app-development`. Check the commit and attempt. Use the link and
+   64-character file SHA-256 together from that summary. Never calculate the
+   trusted value from an unverified download. The input cannot be installed.
+2. Locate the original Admin PKCS12 file in private Termux storage, your
+   laptop or encrypted backups. Confirm its certificate SHA-256 with a trusted
+   previous Admin release. Never share it or its password. If missing, stop.
+   Creating a different identity requires separate approval. Back up before
+   removing Termux, changing sources or clearing app data.
+3. Use Termux and the Termux:API Android add-on from the same source such as
+   F-Droid. Install the command-line packages in Termux.
 
-On Android install Termux from F-Droid, run `termux-setup-storage` and
-`pkg install apksigner openjdk-21`. Download the input to Downloads under
-its original name. Run `bash phone-sign.sh SHA256` with the hex digest from
-the trusted build. The bundled default is specific to run 49702835692.
-Only enter NEW if no prior release key needs preserving. Save a strong
-password in your password manager. Back up the encrypted
-`~/.aman-admin/admin.p12` in a private vault before clearing Termux data.
-Use the same key for updates. Never send it to support or commit it.
-On Linux with Android SDK Build Tools use
-`bash tools/sign_admin.sh ADMIN-unsigned.apk /private/admin.p12 signed.apk`.
+   ```sh
+   pkg install termux-api apksigner openjdk-21 aapt unzip coreutils diffutils
+   command -v termux-storage-get aapt zipalign apksigner
+   ```
+
+   Check that all four paths appear and zipalign supports -P. With Termux in
+   the foreground test the picker on a harmless text file first.
+
+   ```sh
+   probe=$(mktemp -d)
+   termux-storage-get "$probe/sample"
+   # After selection and copying, check the file size.
+   wc -c "$probe/sample"
+   ```
+
+   If the picker fails, check the matching add-on and package versions.
+   No All Files Access or termux-setup-storage is required.
+4. Keep both scripts from the trusted commit together in a private directory.
+   Use the original key at ~/.aman-admin/admin.p12 with alias aman-admin.
+   Set ADMIN_KEY_ALIAS only for another known alias. From the scripts folder
+   run the following with the exact digest in place of SHA256.
+
+   ```sh
+   bash phone-sign.sh SHA256
+   ```
+
+   Select only the downloaded APK. The picker may return immediately.
+   A mismatch, cancellation or incomplete copy stops signing after up to
+   three minutes. Ctrl+C stops sooner. Enter the password only in the local
+   signing prompt. Compare the printed certificate fingerprint with your
+   trusted record. The verified output stays in ~/.aman-admin. Run the
+   printed termux-open command to open just the APK with Android. If blocked,
+   keep Play Protect enabled. A signature does not guarantee acceptance.
+5. On Linux with Android SDK Build Tools, JDK, unzip and ANDROID_HOME set,
+   use the following from admin_app. Use a private output directory.
+
+   ```sh
+   bash tools/sign_admin.sh ADMIN-unsigned.apk SHA256 /private/admin.p12 /private/signed.apk
+   ```
+
+CI runs the unsigned preflight only. Both local routes verify the exact package,
+ARM64, SDK limits, archive integrity and 16 KB ZIP alignment, then check the
+signature normally and specifically for Android 15. No production key goes to CI.

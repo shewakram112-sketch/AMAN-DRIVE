@@ -1,39 +1,40 @@
-# Run with bash in Termux. Only the signed APK leaves private app storage.
+# Run with bash in Termux. No shared directory or new key is required.
+set +x
 set -euo pipefail
 umask 077
-cd "$HOME"
-downloads="$HOME/storage/downloads"
-input="$downloads/ADMIN-unsigned.apk"
-expected=${1:-ce1175251d37258975026cb8d0a669f35eae601914f2932d4ca63a91703d641b}
-[[ $expected =~ ^[a-f0-9]{64}$ ]] || exit 2
-if [[ ! -r "$input" ]]; then
-  echo "Download ADMIN-unsigned.apk and grant storage access with termux-setup-storage."
-  exit 1
-fi
-for tool in keytool apksigner; do
-  command -v "$tool" >/dev/null || { echo 'Run pkg install apksigner openjdk-21'; exit 1; }
-done
+die() { echo "$*" >&2; exit 1; }
+expected=${1:-}
+[[ $# == 1 && $expected =~ ^[a-fA-F0-9]{64}$ ]] || die 'Usage: bash phone-sign.sh SHA256_FROM_RELEASE_RUN'
+expected=${expected,,}
+tools=$(cd "$(dirname "$0")" && pwd -P)
 dir="$HOME/.aman-admin"
-mkdir -p "$dir"
-tmp=$(mktemp -d "$dir/job.XXXXXXXX")
-trap 'rm -rf "$tmp"' EXIT
-cp "$input" "$tmp/input.apk"
-printf '%s  %s\n' "$expected" "$tmp/input.apk" | sha256sum -c -
 key="$dir/admin.p12"
-if [[ ! -e "$key" ]]; then
-  echo 'If an Admin signing key exists elsewhere, stop and restore it first.'
-  read -r -p 'Type NEW only for a new signing identity: ' choice
-  [[ "$choice" == NEW ]] || exit 1
-  keytool -genkeypair -storetype PKCS12 -keystore "$tmp/admin.p12" \
-    -alias aman-admin -keyalg RSA -keysize 3072 -validity 10000 -dname 'CN=AMAN DRIVE ADMIN'
-  ln "$tmp/admin.p12" "$key"
-  echo 'Back up the encrypted ~/.aman-admin/admin.p12 privately before removing Termux.'
-fi
-out="$downloads/AMAN-ADMIN-${expected:0:10}.apk"
-[[ ! -e "$out" ]] || { echo "Already exists: $out"; exit 1; }
-apksigner sign --ks "$key" --ks-key-alias aman-admin --out "$tmp/admin.apk" "$tmp/input.apk"
-apksigner verify --print-certs "$tmp/admin.apk"
-apksigner verify --min-sdk-version 35 --max-sdk-version 35 "$tmp/admin.apk"
-cp "$tmp/admin.apk" "$out"
-cmp "$tmp/admin.apk" "$out"
-echo "Verified: $out"
+[[ ! -L "$dir" && -f "$key" && ! -L "$key" && -r "$key" ]] ||
+  die 'Stop. Check your existing Admin key, laptop and private backups. No key created.'
+[[ -f "$tools/sign_admin.sh" ]] || die 'Keep both signing scripts together.'
+for tool in termux-storage-get timeout sha256sum aapt apksigner zipalign unzip; do
+  command -v "$tool" >/dev/null || die "Missing $tool. See the Admin signing guide."
+done
+out="$dir/AMAN-ADMIN-${expected:0:12}.apk"
+[[ ! -e "$out" && ! -L "$out" ]] || die 'Output already exists.'
+tmp=$(mktemp -d "$dir/job.XXXXXXXX")
+trap 'rm -rf -- "$tmp"' EXIT
+trap 'exit 130' INT TERM HUP
+echo 'Select ADMIN-unsigned.apk in the Android picker. Ctrl+C cancels.'
+# StorageGet may return before Android even opens the picker.
+deadline=$((SECONDS + 180))
+timeout 180 termux-storage-get "$tmp/selected.apk" || die 'Picker failed or timed out.'
+while (( SECONDS < deadline )); do
+  if [[ -s "$tmp/selected.apk" && ! -L "$tmp/selected.apk" ]]; then
+    digest=$(sha256sum "$tmp/selected.apk")
+    if [[ ${digest%% *} == "$expected" ]]; then
+      # The signer rechecks its own copy before parsing or signing.
+      TMPDIR="$tmp" bash "$tools/sign_admin.sh" "$tmp/selected.apk" "$expected" "$key" "$out"
+      echo "Verified APK: $out"
+      printf 'Open locally with: termux-open --view --content-type application/vnd.android.package-archive %q\n' "$out"
+      exit 0
+    fi
+  fi
+  sleep 1
+done
+die 'No matching file received. Check cancellation, the API add-on and SHA-256.'
