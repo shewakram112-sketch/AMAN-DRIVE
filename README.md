@@ -59,8 +59,7 @@ Set these variables on the test backend:
 - `DEV_LOGIN_KEY` to a private random key, for example one generated with
   `openssl rand -hex 32`. Keep it out of Git and Flutter build arguments.
 - `DEV_TEST_PHONE` to the existing, dedicated test account's number in
-  `+923XXXXXXXXX` format. Give that user the `customer` role and provision
-  its admin permissions using the **Admin sign-in** instructions below.
+  `+923XXXXXXXXX` format. Give that user the `customer` role.
 - For end-to-end bookings with a separate driver, set `DEV_DRIVER_PHONE` to an
   existing test user with the `driver` role and a driver profile. Otherwise
   driver sign-in uses `DEV_TEST_PHONE`. The test login respects the existing
@@ -73,9 +72,8 @@ flutter run -d chrome --dart-define=ENABLE_DEV_LOGIN=true \
   --dart-define=API_BASE_URL=http://localhost:8000
 ```
 
-Choose Customer, Driver, or Admin and enter the test login key instead of an
-OTP. Accounts and permissions must already exist in the test database. Admin
-authenticator enrollment is required once when provisioning the test admin.
+Choose Customer or Driver and enter the test login key instead of an OTP.
+Use the standalone Admin app for administrator access.
 Direct sessions expire after one hour. To return to OTP and invalidate direct
 sessions, unset `DEV_LOGIN_KEY`, restart the test backend, and run Flutter
 without `ENABLE_DEV_LOGIN`. Release builds always show the standard sign-in
@@ -84,11 +82,7 @@ screens, and the production `AUTH_MODE=spext` disables direct sign-in.
 ## Admin sign-in
 
 Apply migrations through `025_admin_totp.sql` before opening the dashboard.
-Set `AMAN_ADMIN_TOTP_KEY` to 32 cryptographically random bytes expressed as
-64 hexadecimal characters in the private server environment. Keep the same
-key across API instances and restarts. Losing or rotating it requires
-re-enrolling all admins. A
-server operator can provision an admin for an existing user ID through a
+A server operator can provision an admin for an existing user ID through a
 private terminal. Run the command with the API database environment loaded and
 grant only the permissions the account needs.
 
@@ -97,16 +91,11 @@ python -m admin_auth USER_ID EMAIL --review-drivers --manage-pricing
 ```
 
 Run this from the backend directory or inside the API container. The command
-prompts for the password, displays a private setup key for a time-based
-authenticator, and checks a six-digit code before saving. It revokes previous
-admin sessions for that user. Keep the setup key out of logs and chat.
+asks for the new password twice. Reprovisioning replaces that user’s admin
+credentials and permissions and revokes their previous admin sessions.
 Use a unique password of at least 15 characters and an HTTPS API endpoint.
-From the welcome screen choose **Admin sign-in**. Admin sessions expire after
-one hour. Customer and driver OTP sessions grant no admin access. Existing
-OTP-based reviewers and pricing admins must be provisioned with the command
-before using the new dashboard. Admins enrolled before two-factor
-authentication must also run the command to enroll their authenticator.
-Sign-in requires the email, password and current authenticator code.
+Sign in to the standalone Admin app with email and password. Sessions expire
+after one hour. Customer and driver OTP sessions grant no admin access.
 
 The [fare planning workbook](docs/AMAN-DRIVE-Fare-Planning.xlsx) collects rates
 for both booking modes and all six vehicles. The market example is kept on a

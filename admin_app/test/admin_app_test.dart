@@ -15,9 +15,9 @@ http.Response jsonResponse(Object data) => http.Response(
 Future<void> signIn(WidgetTester tester) async {
   await tester.pumpAndSettle();
   final fields = find.byType(TextFormField);
+  expect(fields, findsNWidgets(2));
   await tester.enterText(fields.at(0), 'reviewer@example.test');
   await tester.enterText(fields.at(1), 'test-password');
-  await tester.enterText(fields.at(2), '123456');
   await tester.tap(find.widgetWithText(FilledButton, 'Sign in'));
   await tester.pumpAndSettle();
 }
@@ -54,7 +54,7 @@ void main() {
     final client = readyClient((request) async {
       expect(request.url.path, '/admin/auth/login');
       expect(request.url.scheme, 'https');
-      expect(jsonDecode(request.body)['code'], '123456');
+      expect((jsonDecode(request.body) as Map).keys, unorderedEquals(['email', 'password']));
       return http.Response('', 401);
     });
     await tester.pumpWidget(AmanDriveAdminApp(client: client));
