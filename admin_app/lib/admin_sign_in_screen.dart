@@ -25,7 +25,6 @@ class _AdminSignInScreenState extends State<AdminSignInScreen> {
   final _form = GlobalKey<FormState>();
   final _email = TextEditingController();
   final _password = TextEditingController();
-  final _code = TextEditingController();
   bool _busy = false;
   String? _error;
   bool _checking = true;
@@ -59,7 +58,6 @@ class _AdminSignInScreenState extends State<AdminSignInScreen> {
   void dispose() {
     _email.dispose();
     _password.dispose();
-    _code.dispose();
     super.dispose();
   }
 
@@ -77,13 +75,12 @@ class _AdminSignInScreenState extends State<AdminSignInScreen> {
         body: jsonEncode({
           'email': _email.text.trim(),
           'password': _password.text,
-          'code': _code.text.trim(),
         }),
       ).timeout(const Duration(seconds: 50));
       if (!mounted) return;
       if (response.statusCode == 401) {
         throw Exception(
-          'Check your email, password and authenticator code, or try again later.',
+          'Check your admin email and password, or try again later.',
         );
       }
       if (response.statusCode != 200) {
@@ -92,7 +89,6 @@ class _AdminSignInScreenState extends State<AdminSignInScreen> {
       final data = jsonDecode(response.body) as Map<String, dynamic>;
       final token = data['access_token'] as String;
       _password.clear();
-      _code.clear();
       Navigator.of(context).push<void>(
         MaterialPageRoute(
           builder: (_) => _AdminDashboard(
@@ -105,8 +101,7 @@ class _AdminSignInScreenState extends State<AdminSignInScreen> {
       );
     } on TimeoutException {
       if (!mounted) return;
-      _code.clear();
-      setState(() => _error = 'Sign-in timed out. Try a new code.');
+      setState(() => _error = 'Sign-in timed out. Check your connection and try again.');
     } on Exception catch (error) {
       if (mounted) setState(() => _error = error.toString());
     } catch (_) {
@@ -166,23 +161,9 @@ class _AdminSignInScreenState extends State<AdminSignInScreen> {
                   ),
                   const SizedBox(height: 12),
                   TextFormField(
-                    controller: _code,
-                    enabled: _ready && !_busy,
-                    keyboardType: TextInputType.number,
-                    autofillHints: const [AutofillHints.oneTimeCode],
-                    maxLength: 6,
-                    decoration: const InputDecoration(
-                      labelText: 'Authenticator code',
-                    ),
-                    validator: (value) =>
-                        RegExp(r'^[0-9]{6}$').hasMatch(value?.trim() ?? '')
-                        ? null
-                        : 'Enter the six-digit code.',
-                    onFieldSubmitted: (_) => _signIn(),
-                  ),
                   const SizedBox(height: 16),
                   if (_checking)
-                    const Text('Connecting… Wait before entering your code.')
+                    const Text('Connecting to the server…')
                   else if (!_ready)
                     OutlinedButton(
                       onPressed: () {
