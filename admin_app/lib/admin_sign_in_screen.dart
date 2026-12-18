@@ -160,7 +160,6 @@ class _AdminSignInScreenState extends State<AdminSignInScreen> {
                     onFieldSubmitted: (_) => _signIn(),
                   ),
                   const SizedBox(height: 12),
-                  TextFormField(
                   const SizedBox(height: 16),
                   if (_checking)
                     const Text('Connecting to the server…')
