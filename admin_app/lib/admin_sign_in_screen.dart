@@ -101,7 +101,7 @@ class _AdminSignInScreenState extends State<AdminSignInScreen> {
       );
     } on TimeoutException {
       if (!mounted) return;
-      setState(() => _error = 'Sign-in timed out. Try a new code.');
+      setState(() => _error = 'Sign-in timed out. Check your connection and try again.');
     } on Exception catch (error) {
       if (mounted) setState(() => _error = error.toString());
     } catch (_) {
@@ -163,7 +163,7 @@ class _AdminSignInScreenState extends State<AdminSignInScreen> {
                   TextFormField(
                   const SizedBox(height: 16),
                   if (_checking)
-                    const Text('Connecting… Wait before entering your code.')
+                    const Text('Connecting to the server…')
                   else if (!_ready)
                     OutlinedButton(
                       onPressed: () {
