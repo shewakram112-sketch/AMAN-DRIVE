@@ -31,9 +31,8 @@ the origin in `Access-Control-Allow-Origin`. Mobile requests do not depend on
 browser CORS.
 
 Without an override, the app uses the existing AMAN DRIVE Render API.
-`API_BASE_URL` must be HTTPS. Use an already provisioned admin account with its
-email, password, and six-digit authenticator code. The backend grants the same
-permissions and session lifetime as the existing admin panel.
+`API_BASE_URL` must be HTTPS. Use an already provisioned admin account with its email and password. The
+backend grants the same permissions and session lifetime as the existing admin panel.
 
 ## Private Cloud Preview
 
@@ -112,7 +111,7 @@ responses and exercise the existing pricing and commission screens.
    ```
 
 4. Verify that both apps appear on the phone and can be launched separately.
-   In the Admin app, check authenticator sign-in, each permission group,
+   In the Admin app, check email-and-password sign-in, each permission group,
    document preview and PDF saving, driver approval, account deletion,
    pricing, daily totals, payment recording, and sign-out. Exercise writes
    on staging records. For release distribution configure an Admin-specific
@@ -129,8 +128,8 @@ This is a test build. Disposable runner signing keys may change between builds.
 The default service follows the customer and driver app on main
 (`https://aman-drive-uiek.onrender.com`). Confirm the deployment with the
 operator before entering credentials. Sign-in checks `GET /health` first.
-Wait for the code field to become available, then enter a fresh code.
-Retrying the connection only repeats the health check.
+Wait for the server health check to complete, then enter the admin email and
+password. Retrying the connection only repeats the health check.
 
 ## Release signing with an existing key
 
