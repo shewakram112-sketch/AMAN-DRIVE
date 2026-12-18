@@ -4,6 +4,7 @@ import hmac
 import re
 import secrets
 import sys
+from typing import Any
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Response
 from psycopg.rows import dict_row
@@ -12,7 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from auth import admin_token_hash, bearer, connect_db, current_admin
 
 router = APIRouter(prefix="/admin/auth", tags=["Admin authentication"])
-EMAIL = re.compile(r"[^\\s@]+@[^\\s@]+\\.[^\\s@]+")
+EMAIL = re.compile(r"[^\s@]+@[^\s@]+\.[^\s@]+")
 
 
 class AdminLogin(BaseModel):
