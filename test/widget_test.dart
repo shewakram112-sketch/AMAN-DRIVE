@@ -1,8 +1,10 @@
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:aman_drive/main.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  setUp(() => FlutterSecureStorage.setMockInitialValues({}));
   testWidgets('Welcome screen opens sign-in for either role', (tester) async {
     await tester.pumpWidget(const MyApp());
 
@@ -17,6 +19,7 @@ void main() {
     );
 
     await tester.pump(const Duration(seconds: 1));
+    await tester.pumpAndSettle();
     expect(find.text('Admin sign-in'), findsNothing);
 
     expect(find.text('AMAN DRIVE'), findsOneWidget);

@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
 import 'account_menu.dart';
+import 'customer_profile.dart';
+import 'sessions.dart';
 import 'address_lookup.dart';
 import 'booking_choices.dart';
 import 'driver_commission_screen.dart';
@@ -11,10 +13,16 @@ import 'ride_api.dart';
 import 'ride_detail_screen.dart';
 
 class RideScreen extends StatefulWidget {
-  const RideScreen({super.key, required this.api, required this.driver});
+  const RideScreen({
+    super.key,
+    required this.api,
+    required this.driver,
+    this.account,
+  });
 
   final RideApi api;
   final bool driver;
+  final Account? account;
 
   @override
   State<RideScreen> createState() => _RideScreenState();
@@ -26,7 +34,31 @@ class _RideScreenState extends State<RideScreen> {
   final _dropoff = TextEditingController();
   late Future<List<Map<String, dynamic>>> _rides;
   Future<List<Map<String, dynamic>>>? _assignedRides;
+  int _tab = 0;
+  CustomerPreferences _preferences = const CustomerPreferences();
+  bool _loadingPreferences = false;
+  bool _preferencesFailed = false;
   bool _saving = false;
+
+  Future<void> _loadPreferences(Account account) async {
+    setState(() {
+      _loadingPreferences = true;
+      _preferencesFailed = false;
+    });
+    try {
+      final prefs = await CustomerPreferences.load(account.id);
+      if (!mounted) return;
+      _preferences = prefs;
+      if (!_saving && _vehicle == null && !_routing && _routeMessage == null) {
+        _vehicle = prefs.vehicle;
+      }
+    } catch (_) {
+      _preferencesFailed = true;
+    } finally {
+      if (mounted) setState(() => _loadingPreferences = false);
+    }
+  }
+
   String _mode = 'local_city';
   String? _vehicle;
   bool _showVehicleError = false;
@@ -42,6 +74,9 @@ class _RideScreenState extends State<RideScreen> {
   @override
   void initState() {
     super.initState();
+    if (!widget.driver && widget.account != null) {
+      _loadPreferences(widget.account!);
+    }
     _dropoff.addListener(_clearRoute);
     _rides = widget.api.list(driver: widget.driver);
     if (widget.driver) _assignedRides = widget.api.listAssigned();
@@ -187,7 +222,15 @@ class _RideScreenState extends State<RideScreen> {
       controller: controller,
       enabled: !_saving,
       maxLength: 500,
-      decoration: InputDecoration(labelText: label),
+      decoration: InputDecoration(
+        labelText: label,
+        border: const OutlineInputBorder(),
+        prefixIcon: Icon(
+          controller == _pickup
+              ? Icons.trip_origin
+              : Icons.location_on_outlined,
+        ),
+      ),
       validator: (value) =>
           (value ?? '').trim().isEmpty ? 'Enter $label.' : null,
     );
@@ -249,201 +292,296 @@ class _RideScreenState extends State<RideScreen> {
 
   @override
   Widget build(BuildContext context) {
+    const titles = ['Book a ride', 'My trips', 'Help', 'My profile'];
     return Scaffold(
+      backgroundColor: widget.driver ? null : const Color(0xfff4f8f6),
+      bottomNavigationBar: widget.driver
+          ? null
+          : NavigationBar(
+              selectedIndex: _tab,
+              onDestinationSelected: (index) {
+                if (_saving || index == _tab) return;
+                FocusScope.of(context).unfocus();
+                setState(() => _tab = index);
+                if (index == 1) _reload();
+              },
+              destinations: const [
+                NavigationDestination(
+                  icon: Icon(Icons.local_taxi_outlined),
+                  label: 'Book',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.route_outlined),
+                  label: 'Trips',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.help_outline),
+                  label: 'Help',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.person_outline),
+                  label: 'Profile',
+                ),
+              ],
+            ),
       appBar: AppBar(
-        title: Text(widget.driver ? 'Driver rides' : 'My rides'),
+        title: Text(widget.driver ? 'Driver rides' : titles[_tab]),
         actions: [
-          IconButton(
-            onPressed: _saving ? null : _reload,
-            icon: const Icon(Icons.refresh),
-            tooltip: 'Refresh rides',
+          if (_tab < 2)
+            IconButton(
+              onPressed: _saving ? null : _reload,
+              icon: const Icon(Icons.refresh),
+              tooltip: 'Refresh rides',
+            ),
+          AccountMenu(
+            api: widget.api,
+            role: widget.driver ? AccountRole.driver : AccountRole.customer,
           ),
-          AccountMenu(api: widget.api),
         ],
       ),
       body: SafeArea(
-        child: ListView(
-          padding: const EdgeInsets.all(24),
-          children: [
-            if (!widget.driver) ...[
-              Form(
-                key: _form,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    SegmentedButton<String>(
-                      segments: [
-                        for (final mode in bookingModes.entries)
-                          ButtonSegment(
-                            value: mode.key,
-                            label: Text(mode.value),
+        child: _tab == 2
+            ? const CustomerHelp()
+            : _tab == 3
+            ? _profile()
+            : ListView(
+                key: PageStorageKey<int>(_tab),
+                padding: const EdgeInsets.all(16),
+                children: [
+                  if (!widget.driver && _tab == 0) ...[
+                    Container(
+                      padding: const EdgeInsets.all(20),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(22),
+                        gradient: const LinearGradient(
+                          colors: [Color(0xff063d34), Color(0xff087f5b)],
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  _preferences.name.isEmpty
+                                      ? 'AMAN DRIVE'
+                                      : 'Hello, ${_preferences.name}',
+                                  style: const TextStyle(
+                                    color: Color(0xffb1f2cf),
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                const SizedBox(height: 6),
+                                const Text(
+                                  'Where to?',
+                                  style: TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 26,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
-                      ],
-                      selected: {_mode},
-                      onSelectionChanged: _saving
-                          ? null
-                          : (selection) => setState(() {
-                              _mode = selection.single;
-                              _vehicle = null;
-                              _showVehicleError = false;
-                              _form.currentState!.reset();
-                              _pickup.clear();
-                              _dropoff.clear();
-                              _pickupPoint = null;
-                              _pickupRevision++;
-                            }),
+                          const Icon(
+                            Icons.route_rounded,
+                            size: 48,
+                            color: Color(0xffaff2cc),
+                          ),
+                        ],
+                      ),
                     ),
                     const SizedBox(height: 16),
+                    _rideList(_rides, emptyMessage: ''),
+                    const SizedBox(height: 12),
+                    Form(
+                      key: _form,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          SegmentedButton<String>(
+                            segments: [
+                              for (final mode in bookingModes.entries)
+                                ButtonSegment(
+                                  value: mode.key,
+                                  label: Text(mode.value),
+                                ),
+                            ],
+                            selected: {_mode},
+                            onSelectionChanged: _saving
+                                ? null
+                                : (selection) => setState(() {
+                                    _mode = selection.single;
+                                    _vehicle = null;
+                                    _showVehicleError = false;
+                                    _form.currentState!.reset();
+                                    _pickup.clear();
+                                    _dropoff.clear();
+                                    _pickupPoint = null;
+                                    _pickupRevision++;
+                                  }),
+                          ),
+                          const SizedBox(height: 16),
+                          Text(
+                            'Choose a vehicle',
+                            style: Theme.of(context).textTheme.titleMedium,
+                          ),
+                          VehicleChoices(
+                            selected: _vehicle,
+                            onSelected: _saving
+                                ? null
+                                : (value) => setState(() {
+                                    _vehicle = value;
+                                    _showVehicleError = false;
+                                    _clearRoute();
+                                  }),
+                          ),
+                          if (_showVehicleError)
+                            Text(
+                              'Select a vehicle.',
+                              style: TextStyle(
+                                color: Theme.of(context).colorScheme.error,
+                              ),
+                            ),
+                          const SizedBox(height: 16),
+                          _locationField(
+                            _pickup,
+                            _mode == 'local_city'
+                                ? 'Pickup'
+                                : 'Pickup address and city',
+                          ),
+                          _locationField(
+                            _dropoff,
+                            _mode == 'local_city'
+                                ? 'Drop-off'
+                                : 'Destination address and city',
+                          ),
+                          if (AddressLookup.available)
+                            Align(
+                              alignment: Alignment.centerLeft,
+                              child: TextButton.icon(
+                                onPressed: _saving ? null : _findDestination,
+                                icon: const Icon(Icons.search),
+                                label: const Text('Find destination address'),
+                              ),
+                            ),
+                          PickupLocation(
+                            key: ValueKey(_pickupRevision),
+                            point: _pickupPoint,
+                            onChanged: _saving
+                                ? null
+                                : (point) {
+                                    setState(() => _pickupPoint = point);
+                                    _clearRoute();
+                                  },
+                            onUseAddress: _saving
+                                ? null
+                                : (address) => _pickup.text = address,
+                          ),
+                          if (_pickupPoint case final pickup?
+                              when AddressLookup.available)
+                            Align(
+                              alignment: Alignment.centerLeft,
+                              child: TextButton.icon(
+                                onPressed: _routing || _saving
+                                    ? null
+                                    : () => _calculateDistance(pickup),
+                                icon: const Icon(Icons.route_outlined),
+                                label: Text(
+                                  _routing
+                                      ? 'Finding route…'
+                                      : 'Check road distance',
+                                ),
+                              ),
+                            ),
+                          if (_routeMessage case final routeMessage?)
+                            Text(routeMessage),
+                          if (_fareDestination != null)
+                            TextFormField(
+                              controller: _fareOffer,
+                              enabled: !_saving,
+                              keyboardType:
+                                  const TextInputType.numberWithOptions(
+                                    decimal: true,
+                                  ),
+                              decoration: const InputDecoration(
+                                labelText: 'Your offer (PKR, optional)',
+                                helperText: 'You and the driver can agree on a different amount.',
+                              ),
+                              validator: (value) =>
+                                  (value ?? '').trim().isNotEmpty &&
+                                      parseFarePaisa(value!) == null
+                                  ? 'Enter a valid amount in rupees.'
+                                  : null,
+                            ),
+                          FilledButton(
+                            onPressed: _saving || _routing ? null : _request,
+                            child: Text(
+                              _suggestedFare == null
+                                  ? 'Request ride'
+                                  : 'Request ride with offer',
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 24),
+                  ],
+                  if (_assignedRides case final assignedRides?) ...[
                     Text(
-                      'Choose a vehicle',
-                      style: Theme.of(context).textTheme.titleMedium,
+                      'My assigned rides',
+                      style: Theme.of(context).textTheme.titleLarge,
                     ),
-                    VehicleChoices(
-                      selected: _vehicle,
-                      onSelected: _saving
-                          ? null
-                          : (value) => setState(() {
-                              _vehicle = value;
-                              _showVehicleError = false;
-                              _clearRoute();
-                            }),
-                    ),
-                    if (_showVehicleError)
-                      Text(
-                        'Select a vehicle.',
-                        style: TextStyle(
-                          color: Theme.of(context).colorScheme.error,
-                        ),
-                      ),
-                    const SizedBox(height: 16),
-                    _locationField(
-                      _pickup,
-                      _mode == 'local_city'
-                          ? 'Pickup'
-                          : 'Pickup address and city',
-                    ),
-                    _locationField(
-                      _dropoff,
-                      _mode == 'local_city'
-                          ? 'Drop-off'
-                          : 'Destination address and city',
-                    ),
-                    if (AddressLookup.available)
-                      Align(
-                        alignment: Alignment.centerLeft,
-                        child: TextButton.icon(
-                          onPressed: _saving ? null : _findDestination,
-                          icon: const Icon(Icons.search),
-                          label: const Text('Find destination address'),
-                        ),
-                      ),
-                    PickupLocation(
-                      key: ValueKey(_pickupRevision),
-                      point: _pickupPoint,
-                      onChanged: _saving
-                          ? null
-                          : (point) {
-                              setState(() => _pickupPoint = point);
-                              _clearRoute();
-                            },
-                      onUseAddress: _saving
-                          ? null
-                          : (address) => _pickup.text = address,
-                    ),
-                    if (_pickupPoint case final pickup?
-                        when AddressLookup.available)
-                      Align(
-                        alignment: Alignment.centerLeft,
-                        child: TextButton.icon(
-                          onPressed: _routing || _saving
-                              ? null
-                              : () => _calculateDistance(pickup),
-                          icon: const Icon(Icons.route_outlined),
-                          label: Text(
-                            _routing ? 'Finding route…' : 'Check road distance',
+                    Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: TextButton.icon(
+                        onPressed: () => Navigator.of(context).push<void>(
+                          MaterialPageRoute(
+                            builder: (_) =>
+                                DriverCommissionScreen(api: widget.api),
                           ),
                         ),
+                        icon: const Icon(Icons.receipt_long_outlined),
+                        label: const Text('Commission history'),
                       ),
-                    if (_routeMessage case final routeMessage?)
-                      Text(routeMessage),
-                    if (_fareDestination != null)
-                      TextFormField(
-                        controller: _fareOffer,
-                        enabled: !_saving,
-                        keyboardType: const TextInputType.numberWithOptions(
-                          decimal: true,
-                        ),
-                        decoration: const InputDecoration(
-                          labelText: 'Your offer (PKR, optional)',
-                          helperText: 'You and the driver can agree on a different amount.',
-                        ),
-                        validator: (value) =>
-                            (value ?? '').trim().isNotEmpty &&
-                                parseFarePaisa(value!) == null
-                            ? 'Enter a valid amount in rupees.'
-                            : null,
+                    ),
+                    Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: TextButton.icon(
+                        onPressed: () async {
+                          await Navigator.of(context).push<void>(
+                            MaterialPageRoute(
+                              builder: (_) =>
+                                  DriverQuotesScreen(api: widget.api),
+                            ),
+                          );
+                          if (mounted) _reload();
+                        },
+                        icon: const Icon(Icons.request_quote_outlined),
+                        label: const Text('My fare offers'),
                       ),
-                    FilledButton(
-                      onPressed: _saving || _routing ? null : _request,
-                      child: Text(
-                        _suggestedFare == null
-                            ? 'Request ride'
-                            : 'Request ride with offer',
-                      ),
+                    ),
+                    _rideList(
+                      assignedRides,
+                      emptyMessage: 'No assigned rides yet.',
+                    ),
+                    const SizedBox(height: 24),
+                    Text(
+                      'Available rides',
+                      style: Theme.of(context).textTheme.titleLarge,
                     ),
                   ],
-                ),
-              ),
-              const SizedBox(height: 24),
-            ],
-            if (_assignedRides case final assignedRides?) ...[
-              Text(
-                'My assigned rides',
-                style: Theme.of(context).textTheme.titleLarge,
-              ),
-              Align(
-                alignment: AlignmentDirectional.centerStart,
-                child: TextButton.icon(
-                  onPressed: () => Navigator.of(context).push<void>(
-                    MaterialPageRoute(
-                      builder: (_) => DriverCommissionScreen(api: widget.api),
+                  if (widget.driver || _tab == 1)
+                    _rideList(
+                      _rides,
+                      emptyMessage: widget.driver
+                          ? 'No available rides.'
+                          : 'No rides yet.',
+                      canAccept: widget.driver,
                     ),
-                  ),
-                  icon: const Icon(Icons.receipt_long_outlined),
-                  label: const Text('Commission history'),
-                ),
+                ],
               ),
-              Align(
-                alignment: AlignmentDirectional.centerStart,
-                child: TextButton.icon(
-                  onPressed: () async {
-                    await Navigator.of(context).push<void>(
-                      MaterialPageRoute(
-                        builder: (_) => DriverQuotesScreen(api: widget.api),
-                      ),
-                    );
-                    if (mounted) _reload();
-                  },
-                  icon: const Icon(Icons.request_quote_outlined),
-                  label: const Text('My fare offers'),
-                ),
-              ),
-              _rideList(assignedRides, emptyMessage: 'No assigned rides yet.'),
-              const SizedBox(height: 24),
-              Text(
-                'Available rides',
-                style: Theme.of(context).textTheme.titleLarge,
-              ),
-            ],
-            _rideList(
-              _rides,
-              emptyMessage: widget.driver
-                  ? 'No available rides.'
-                  : 'No rides yet.',
-              canAccept: widget.driver,
-            ),
-          ],
-        ),
       ),
     );
   }
@@ -505,48 +643,130 @@ class _RideScreenState extends State<RideScreen> {
           return Text('Could not load rides. ${snapshot.error}');
         }
         final rides = snapshot.requireData;
-        if (rides.isEmpty) return Text(emptyMessage);
-
+        if (rides.isEmpty) {
+          return emptyMessage.isEmpty
+              ? const SizedBox.shrink()
+              : Text(emptyMessage);
+        }
+        bool past(Map<String, dynamic> ride) =>
+            const {'completed', 'cancelled'}.contains(ride['status']) ||
+            const {
+              'cancelled',
+              'expired',
+              'rejected',
+            }.contains(ride['fare_state']);
+        final active = widget.driver
+            ? rides
+            : rides.where((r) => !past(r)).toList();
+        final history = widget.driver || _tab == 0
+            ? <Map<String, dynamic>>[]
+            : rides.where(past).toList();
         return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            for (final ride in rides)
-              Card(
-                child: ListTile(
-                  title: Text('${ride['pickup']} → ${ride['dropoff']}'),
-                  subtitle: Text(
-                    [
-                      ?bookingModes[ride['booking_mode']],
-                      ?bookingVehicles[ride['vehicle_type']],
-                      _rideStatus(ride),
-                    ].join(' · '),
-                  ),
-                  trailing: ride['negotiated'] == true
-                      ? TextButton(
-                          onPressed: _saving
-                              ? null
-                              : () => _openOffers(ride['id'] as int),
-                          child: const Text('Fare offers'),
-                        )
-                      : canAccept
-                      ? TextButton(
-                          onPressed: _saving
-                              ? null
-                              : () => _save(
-                                  () => widget.api.accept(ride['id'] as int),
-                                  'Ride accepted.',
-                                ),
-                          child: const Text('Accept'),
-                        )
-                      : IconButton(
-                          tooltip: 'Ride details',
-                          onPressed: () => _openRide(ride['id'] as int),
-                          icon: const Icon(Icons.chevron_right),
-                        ),
-                ),
+            if (!widget.driver && (active.isNotEmpty || _tab == 1))
+              Text(
+                'Current trips',
+                style: Theme.of(context).textTheme.titleLarge,
               ),
+            if (_tab == 1 && active.isEmpty) const Text('No active trips.'),
+            for (final ride in active) _rideCard(ride, canAccept),
+            if (_tab == 1) ...[
+              const SizedBox(height: 20),
+              Text(
+                'Booking history',
+                style: Theme.of(context).textTheme.titleLarge,
+              ),
+              if (history.isEmpty) const Text('No previous bookings.'),
+              for (final ride in history) _rideCard(ride, false),
+            ],
           ],
         );
       },
+    );
+  }
+
+  Widget _profile() {
+    final account = widget.account;
+    if (account == null) {
+      return const Center(child: Text('Sign in to view your profile.'));
+    }
+    if (_loadingPreferences) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    if (_preferencesFailed) {
+      return Center(
+        child: TextButton(
+          onPressed: () => _loadPreferences(account),
+          child: const Text('Retry loading settings'),
+        ),
+      );
+    }
+    return CustomerProfile(
+      account: account,
+      preferences: _preferences,
+      onSaved: (prefs) {
+        setState(() {
+          if (prefs.vehicle != _preferences.vehicle &&
+              (_vehicle == null || _vehicle == _preferences.vehicle)) {
+            _vehicle = prefs.vehicle;
+            _clearRoute();
+          }
+          _preferences = prefs;
+        });
+      },
+    );
+  }
+
+  Widget _rideCard(Map<String, dynamic> ride, bool canAccept) {
+    final date = DateTime.tryParse(ride['created_at']?.toString() ?? '')
+        ?.toLocal();
+    return Card(
+      child: ListTile(
+        leading: widget.driver
+            ? null
+            : const Icon(Icons.directions_car_outlined),
+        title: Text('${ride['pickup']} → ${ride['dropoff']}'),
+        subtitle: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (date != null && !widget.driver)
+              Text(
+                '#${ride['id']} · ${MaterialLocalizations.of(context).formatMediumDate(date)} · ${TimeOfDay.fromDateTime(date).format(context)}',
+              ),
+            Text(
+              [
+                ?bookingModes[ride['booking_mode']],
+                ?bookingVehicles[ride['vehicle_type']],
+                _rideStatus(ride),
+              ].join(' · '),
+            ),
+          ],
+        ),
+        onTap: widget.driver ? null : () => _openRide(ride['id'] as int),
+        trailing: ride['negotiated'] == true
+            ? TextButton(
+                onPressed: _saving
+                    ? null
+                    : () => _openOffers(ride['id'] as int),
+                child: const Text('Fare offers'),
+              )
+            : canAccept
+            ? TextButton(
+                onPressed: _saving
+                    ? null
+                    : () => _save(
+                        () => widget.api.accept(ride['id'] as int),
+                        'Ride accepted.',
+                      ),
+                child: const Text('Accept'),
+              )
+            : IconButton(
+                tooltip: 'Ride details',
+                onPressed: () => _openRide(ride['id'] as int),
+                icon: const Icon(Icons.chevron_right),
+              ),
+      ),
     );
   }
 }

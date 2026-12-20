@@ -7,6 +7,8 @@ import 'auth_api.dart';
 import 'driver_application_screen.dart';
 import 'ride_api.dart';
 import 'ride_screen.dart';
+import 'sessions.dart';
+import 'session_navigation.dart';
 
 Future<Widget> signedInRideScreen(RideApi api, String role) async {
   final driver = role == 'driver';
@@ -105,16 +107,22 @@ class _OtpScreenState extends State<OtpScreen> {
       final api = _session ?? await _verifySession();
       if (!mounted) return;
       _session = api;
-      final destination = await signedInRideScreen(api, widget.role);
+      final role = AccountRole.values.byName(widget.role);
+      final account = await Sessions.validate(role, api.token);
       if (!mounted) return;
-      Navigator.of(context).pushReplacement(
-        MaterialPageRoute<void>(
-          builder: (_) => destination,
-        ),
-      );
+      if (account == null) {
+        _session = null;
+        throw Exception('Session expired. Please sign in again.');
+      }
+      await Sessions.save(role, api.token);
+      if (mounted) openAccount(context, role, api.token, account);
     } catch (error) {
       if (!mounted) return;
-      setState(() => _error = error.toString());
+      setState(
+        () => _error = _session == null
+            ? error.toString()
+            : 'Could not verify or save the session. Please retry.',
+      );
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -126,6 +134,9 @@ class _OtpScreenState extends State<OtpScreen> {
       _code.text,
       widget.role,
     );
+    if (result['selected_role'] != widget.role) {
+      throw Exception('Unexpected account role. Please sign in again.');
+    }
     final token = result['access_token'];
     if (token is! String || token.trim().isEmpty) {
       throw Exception('Login token missing. Please sign in again.');

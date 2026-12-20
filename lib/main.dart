@@ -1,6 +1,8 @@
 import 'dart:async';
 
 import 'phone_screen.dart';
+import 'sessions.dart';
+import 'session_navigation.dart';
 
 import 'package:flutter/material.dart';
 
@@ -53,7 +55,7 @@ class _StartupScreenState extends State<_StartupScreen> {
 
   @override
   Widget build(BuildContext context) {
-    if (!_showLogo) return const WelcomeScreen();
+    if (!_showLogo) return const WelcomeScreen(resume: true);
 
     return Scaffold(
       backgroundColor: Colors.black,
@@ -73,14 +75,52 @@ class _StartupScreenState extends State<_StartupScreen> {
 }
 
 class WelcomeScreen extends StatefulWidget {
-  const WelcomeScreen({super.key});
+  const WelcomeScreen({super.key, this.resume = false});
+  final bool resume;
 
   @override
   State<WelcomeScreen> createState() => _WelcomeScreenState();
 }
 
 class _WelcomeScreenState extends State<WelcomeScreen> {
-  String? selectedRole;
+  bool checking = false;
+  AccountRole? failedRole;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.resume) _resume();
+  }
+
+  Future<void> _resume([AccountRole? selected]) async {
+    if (checking) return;
+    setState(() {
+      checking = true;
+      failedRole = null;
+    });
+    AccountRole? role = selected;
+    try {
+      role ??= await Sessions.active();
+      if (role == null || !mounted) return;
+      final saved = await Sessions.restore(role);
+      if (!mounted) return;
+      if (saved == null) {
+        if (selected != null) {
+          final label = selected == AccountRole.driver ? 'Driver' : 'Customer';
+          Navigator.of(context).push<void>(
+            MaterialPageRoute(builder: (_) => PhoneScreen(role: label)),
+          );
+        }
+        return;
+      }
+      await Sessions.select(role);
+      if (mounted) openAccount(context, role, saved.token, saved.account);
+    } catch (_) {
+      if (mounted) setState(() => failedRole = role);
+    } finally {
+      if (mounted) setState(() => checking = false);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -125,15 +165,16 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                   roleButton('Customer', Icons.person_outline),
                   const SizedBox(height: 14),
                   roleButton('Driver', Icons.drive_eta_outlined),
-                  if (selectedRole != null)
+                  if (checking) const LinearProgressIndicator(),
+                  if (failedRole case final role?) ...[
                     Text(
-                      '$selectedRole selected',
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(
-                        color: Color(0xFF075E45),
-                        fontWeight: FontWeight.bold,
-                      ),
+                      'Could not verify your ${role.name} session. Check your connection and try again.',
                     ),
+                    TextButton(
+                      onPressed: () => returnToWelcome(context, logout: role),
+                      child: Text('Log out of ${role.name}'),
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -145,19 +186,14 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
 
   Widget roleButton(String role, IconData icon) {
     return OutlinedButton.icon(
-      onPressed: () {
-        setState(() => selectedRole = role);
-        Navigator.of(context).push(
-          MaterialPageRoute<void>(builder: (_) => PhoneScreen(role: role)),
-        );
-      },
+      onPressed: checking
+          ? null
+          : () => _resume(AccountRole.values.byName(role.toLowerCase())),
       icon: Icon(icon),
       label: Text('Continue as $role'),
       style: OutlinedButton.styleFrom(
         padding: const EdgeInsets.symmetric(vertical: 20),
-        backgroundColor: selectedRole == role
-            ? const Color(0xFFD8F3DC)
-            : Colors.white,
+        backgroundColor: Colors.white,
         foregroundColor: const Color(0xFF075E45),
         textStyle: const TextStyle(fontSize: 18),
       ),

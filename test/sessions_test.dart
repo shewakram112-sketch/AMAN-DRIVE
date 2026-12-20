@@ -1,0 +1,267 @@
+import 'dart:convert';
+
+import 'package:aman_drive/customer_profile.dart';
+import 'package:aman_drive/main.dart';
+import 'package:aman_drive/otp_screen.dart';
+import 'package:aman_drive/ride_api.dart';
+import 'package:aman_drive/ride_screen.dart';
+import 'package:aman_drive/sessions.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+
+const customer = AccountRole.customer;
+const driver = AccountRole.driver;
+const account = (id: 5, phone: '+923000000000', approved: false);
+
+http.Response me({List<String> roles = const ['customer'], String? approval}) =>
+    http.Response(
+      jsonEncode({
+        'roles': roles,
+        'user_id': account.id,
+        'phone': account.phone,
+        'driver_approval': approval,
+      }),
+      200,
+    );
+
+class _Trips extends RideApi {
+  const _Trips() : super('customer-token');
+  @override
+  Future<List<Map<String, dynamic>>> list({required bool driver}) async => [
+    for (final status in ['in_progress', 'completed', 'cancelled'])
+      {'id': 3, 'status': status, 'pickup': status, 'dropoff': 'End'},
+    {
+      'id': 4,
+      'status': 'requested',
+      'fare_state': 'expired',
+      'pickup': 'Expired',
+      'dropoff': 'End',
+    },
+  ];
+  @override
+  Future<List<Map<String, dynamic>>> listAssigned() async => [];
+}
+
+void main() {
+  setUp(() => FlutterSecureStorage.setMockInitialValues({}));
+
+  test(
+    'Switching roles preserves both tokens. Logout removes only one.',
+    () async {
+      await Sessions.save(customer, 'customer-token');
+      await Sessions.save(driver, 'driver-token');
+      expect(await Sessions.active(), driver);
+      await Sessions.leave();
+      expect(await Sessions.active(), isNull);
+      for (final role in AccountRole.values) {
+        final saved = await Sessions.restore(
+          role,
+          client: MockClient((request) async {
+            expect(request.url.path, '/auth/me');
+            expect(
+              request.headers['Authorization'],
+              'Bearer ${role.name}-token',
+            );
+            return me(roles: ['driver', 'customer'], approval: 'pending');
+          }),
+        );
+        expect(saved!.account.approved, isFalse);
+      }
+      await Sessions.select(customer);
+      await Sessions.logout(customer);
+      expect(await Sessions.active(), isNull);
+      expect(await Sessions.restore(customer), isNull);
+      expect(
+        (await Sessions.restore(
+          driver,
+          client: MockClient(
+            (_) async => me(roles: ['driver'], approval: 'approved'),
+          ),
+        ))!.account.approved,
+        isTrue,
+      );
+    },
+  );
+
+  for (final code in [401, 403, 200]) {
+    test('Expired, revoked or wrong role clears session ($code)', () async {
+      await Sessions.save(driver, 'driver-token');
+      expect(
+        await Sessions.restore(
+          driver,
+          client: MockClient(
+            (_) async => code == 200 ? me() : http.Response('', code),
+          ),
+        ),
+        isNull,
+      );
+      expect(await Sessions.active(), isNull);
+      expect(await Sessions.restore(driver), isNull);
+    });
+  }
+
+  test('Server failure preserves saved login for retry', () async {
+    await Sessions.save(customer, 'customer-token');
+    await expectLater(
+      Sessions.restore(
+        customer,
+        client: MockClient((_) async => http.Response('', 503)),
+      ),
+      throwsException,
+    );
+    expect(
+      (await Sessions.restore(
+        customer,
+        client: MockClient((_) async => me()),
+      ))!.token,
+      'customer-token',
+    );
+  });
+
+  testWidgets(
+    'Customer can see current trips, history, help and private settings',
+    (tester) async {
+      tester.view.physicalSize = const Size(360, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: RideScreen(api: _Trips(), driver: false, account: account),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('in_progress → End'), findsOneWidget);
+      expect(find.text('completed → End'), findsNothing);
+      await tester.tap(find.text('Trips'));
+      await tester.pumpAndSettle();
+      expect(find.text('Booking history'), findsOneWidget);
+      expect(find.text('completed → End'), findsOneWidget);
+      expect(find.text('cancelled → End'), findsOneWidget);
+      expect(find.text('Fare offers expired'), findsOneWidget);
+      await tester.tap(find.text('Help'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Where is my ride?'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Open Trips'), findsOneWidget);
+      await tester.tap(find.text('Profile'));
+      await tester.pumpAndSettle();
+      expect(find.text(account.phone), findsOneWidget);
+      await tester.enterText(find.byType(TextField).first, 'Test name');
+      await tester.tap(find.text('Ask each time'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Bike').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Save settings'));
+      await tester.pumpAndSettle();
+      final saved = await CustomerPreferences.load(account.id);
+      expect(saved.name, 'Test name');
+      expect(saved.vehicle, 'bike');
+      expect((await CustomerPreferences.load(6)).name, isEmpty);
+    },
+  );
+
+  for (final role in AccountRole.values) {
+    testWidgets('Logout clears ${role.name} login and navigation history', (
+      tester,
+    ) async {
+      await Sessions.save(role, 'token');
+      await tester.pumpWidget(
+        MaterialApp(
+          home: RideScreen(api: const _Trips(), driver: role == driver),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Account options'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Log out'));
+      await tester.pumpAndSettle();
+      expect(await Sessions.active(), isNull);
+      expect(await Sessions.restore(role), isNull);
+      expect(find.byType(WelcomeScreen), findsOneWidget);
+      expect(
+        Navigator.canPop(tester.element(find.byType(WelcomeScreen))),
+        isFalse,
+      );
+    });
+  }
+
+  testWidgets('OTP once, then cold start validates token without another OTP', (
+    tester,
+  ) async {
+    final paths = <String>[];
+    await http.runWithClient(
+      () async {
+        await tester.pumpWidget(
+          const MaterialApp(
+            home: OtpScreen(phone: '+923000000000', role: 'customer'),
+          ),
+        );
+        await tester.enterText(find.byType(TextFormField), '123456');
+        await tester.tap(find.text('Verify code'));
+        await tester.pumpAndSettle();
+        expect(find.byType(RideScreen), findsOneWidget);
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pumpWidget(const MyApp());
+        await tester.pump(const Duration(seconds: 1));
+        await tester.pumpAndSettle();
+        expect(find.byType(RideScreen), findsOneWidget);
+        expect(paths, [
+          '/auth/verify-otp',
+          '/auth/me',
+          '/rides/mine',
+          '/auth/me',
+          '/rides/mine',
+        ]);
+      },
+      () => MockClient((request) async {
+        paths.add(request.url.path);
+        if (request.url.path == '/auth/verify-otp') {
+          return http.Response(
+            '{"selected_role":"customer","access_token":"customer-token"}',
+            200,
+          );
+        }
+        expect(request.headers['Authorization'], 'Bearer customer-token');
+        return request.url.path == '/auth/me' ? me() : http.Response('[]', 200);
+      }),
+    );
+  });
+
+  for (final approval in ['approved', 'pending']) {
+    testWidgets('Cold start checks driver approval: $approval', (tester) async {
+      await Sessions.save(customer, 'customer-token');
+      await Sessions.save(driver, 'driver-token');
+      final paths = <String>[];
+      await http.runWithClient(
+        () async {
+          await tester.pumpWidget(const MyApp());
+          await tester.pump(const Duration(seconds: 1));
+          await tester.pumpAndSettle();
+          if (approval == 'approved') {
+            expect(find.text('Driver rides'), findsOneWidget);
+            expect(paths, ['/auth/me', '/rides/available', '/rides/assigned']);
+          } else {
+            expect(
+              find.text('Application submitted. Awaiting manual review.'),
+              findsOneWidget,
+            );
+            expect(paths, ['/auth/me', '/driver/application']);
+          }
+        },
+        () => MockClient((request) async {
+          paths.add(request.url.path);
+          expect(request.headers['Authorization'], 'Bearer driver-token');
+          return switch (request.url.path) {
+            '/auth/me' => me(roles: ['driver', 'customer'], approval: approval),
+            '/driver/application' => http.Response('{"status":"pending"}', 200),
+            _ => http.Response('[]', 200),
+          };
+        }),
+      );
+    });
+  }
+}

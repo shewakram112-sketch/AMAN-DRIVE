@@ -1,4 +1,5 @@
 import 'account_menu.dart';
+import 'sessions.dart';
 import 'driver_document_api.dart';
 import 'ride_api.dart';
 import 'ride_screen.dart';
@@ -495,7 +496,7 @@ class _DriverFormState extends State<DriverApplicationScreen> {
     final token = widget.accessToken;
     return [
       if (token != null && token.trim().isNotEmpty)
-        AccountMenu(api: RideApi(token)),
+        AccountMenu(api: RideApi(token), role: AccountRole.driver),
     ];
   }
 

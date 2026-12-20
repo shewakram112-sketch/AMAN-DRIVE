@@ -1,11 +1,14 @@
 import 'package:flutter/material.dart';
 
 import 'ride_api.dart';
+import 'sessions.dart';
+import 'session_navigation.dart';
 
 class AccountMenu extends StatefulWidget {
-  const AccountMenu({super.key, required this.api});
+  const AccountMenu({super.key, required this.api, required this.role});
 
   final RideApi api;
+  final AccountRole role;
 
   @override
   State<AccountMenu> createState() => _AccountMenuState();
@@ -60,8 +63,18 @@ class _AccountMenuState extends State<AccountMenu> {
     return PopupMenuButton<String>(
       enabled: !_busy,
       tooltip: 'Account options',
-      onSelected: (_) => _requestDeletion(),
+      onSelected: (action) async {
+        if (action == 'delete') return _requestDeletion();
+        setState(() => _busy = true);
+        await returnToWelcome(
+          context,
+          logout: action == 'logout' ? widget.role : null,
+        );
+        if (mounted) setState(() => _busy = false);
+      },
       itemBuilder: (_) => const [
+        PopupMenuItem(value: 'switch', child: Text('Switch account')),
+        PopupMenuItem(value: 'logout', child: Text('Log out')),
         PopupMenuItem(value: 'delete', child: Text('Request account deletion')),
       ],
     );
