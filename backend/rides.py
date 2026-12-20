@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 from psycopg.errors import UniqueViolation
 from psycopg.rows import dict_row
-from auth import connect_db, current_user, require_approved_driver
+from auth import connect_db, current_user, require_approved_driver, mobile_schema_ready
 from fares import BookingMode, DEFAULT_COMMISSION_BPS, VehicleType, estimate_fare, transport_commission
 
 router = APIRouter(prefix="/rides", tags=["rides"])
@@ -186,6 +186,11 @@ def list_available_rides(user=Depends(require_approved_driver)):
     with connect_db() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
             _require_commission_current(cur, user["user_id"])
+            migrated = mobile_schema_ready(conn)
+            declined = """
+                AND NOT EXISTS (SELECT 1 FROM ride_declines d
+                                WHERE d.ride_id=rides.id AND d.driver_user_id=%s)
+            """ if migrated else ""
             cur.execute(
                 """
                 SELECT id, pickup, dropoff, status, created_at, booking_mode, vehicle_type,
@@ -205,13 +210,14 @@ def list_available_rides(user=Depends(require_approved_driver)):
                       SELECT 1 FROM ride_driver_offer_skips AS skip
                       WHERE skip.ride_id = rides.id AND skip.driver_user_id = %s
                   )
+                  """ + declined + """
                   AND (vehicle_type IS NULL OR vehicle_type = (
                       SELECT details ->> 'vehicle_type'
                       FROM driver_applications WHERE user_id = %s
                   ))
                 ORDER BY created_at ASC, id ASC
                 """,
-                (user["user_id"],) * 4,
+                (user["user_id"],) * (5 if migrated else 4),
             )
             return cur.fetchall()
 
@@ -301,6 +307,27 @@ def create_ride(body: RideRequest, user=Depends(current_user)):
         ) from None
     return ride
 
+@router.post("/{ride_id}/decline")
+def decline_ride(ride_id: int, user=Depends(require_approved_driver)):
+    uid = user["user_id"]
+    with connect_db() as conn:
+        if not mobile_schema_ready(conn):
+            raise HTTPException(503, "Declining rides is not available yet")
+        ride = conn.execute(
+            """SELECT id FROM rides WHERE id=%s AND status='requested'
+               AND driver_user_id IS NULL AND customer_user_id<>%s
+               AND NOT EXISTS (SELECT 1 FROM ride_negotiations WHERE ride_id=rides.id)
+               AND (vehicle_type IS NULL OR vehicle_type=(
+                   SELECT details->>'vehicle_type' FROM driver_applications WHERE user_id=%s))
+               FOR UPDATE""", (ride_id, uid, uid),
+        ).fetchone()
+        if not ride:
+            raise HTTPException(409, "Ride unavailable")
+        conn.execute("INSERT INTO ride_declines (ride_id,driver_user_id) VALUES (%s,%s) ON CONFLICT DO NOTHING",
+                     (ride_id, uid))
+    return {"status": "declined"}
+
+
 @router.post("/{ride_id}/accept")
 def accept_ride(
     ride_id: int,
@@ -310,6 +337,12 @@ def accept_ride(
         with connect_db() as conn:
             with conn.cursor(row_factory=dict_row) as cur:
                 _require_commission_current(cur, user["user_id"])
+                if mobile_schema_ready(conn):
+                    cur.execute("SELECT id FROM rides WHERE id=%s FOR UPDATE", (ride_id,))
+                    cur.execute("SELECT 1 FROM ride_declines WHERE ride_id=%s AND driver_user_id=%s",
+                                (ride_id, user["user_id"]))
+                    if cur.fetchone():
+                        raise HTTPException(409, "Ride already declined")
                 cur.execute(
                     """
                     UPDATE rides

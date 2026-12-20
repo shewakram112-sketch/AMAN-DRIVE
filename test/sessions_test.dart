@@ -30,6 +30,19 @@ http.Response me({List<String> roles = const ['customer'], String? approval}) =>
 class _Trips extends RideApi {
   const _Trips() : super('customer-token');
   @override
+  Future<Map<String, dynamic>> profile(String role) async => {
+    'configured': false,
+    'name': '',
+    'alerts': true,
+  };
+  @override
+  Future<void> saveProfile(String role, Map<String, Object?> values) async {
+    expect(role, 'customer');
+    expect(values['name'], 'Test name');
+    expect(values['vehicle'], 'bike');
+  }
+
+  @override
   Future<List<Map<String, dynamic>>> list({required bool driver}) async => [
     for (final status in ['in_progress', 'completed', 'cancelled'])
       {'id': 3, 'status': status, 'pickup': status, 'dropoff': 'End'},
@@ -71,7 +84,18 @@ void main() {
         expect(saved!.account.approved, isFalse);
       }
       await Sessions.select(customer);
-      await Sessions.logout(customer);
+      expect(
+        await Sessions.logout(
+          customer,
+          client: MockClient((req) async {
+            expect(req.method, 'POST');
+            expect(req.url.path, '/auth/logout');
+            expect(req.headers['Authorization'], 'Bearer customer-token');
+            return http.Response('', 204);
+          }),
+        ),
+        isTrue,
+      );
       expect(await Sessions.active(), isNull);
       expect(await Sessions.restore(customer), isNull);
       expect(
@@ -212,8 +236,10 @@ void main() {
         expect(paths, [
           '/auth/verify-otp',
           '/auth/me',
+          '/auth/profile/customer',
           '/rides/mine',
           '/auth/me',
+          '/auth/profile/customer',
           '/rides/mine',
         ]);
       },
@@ -226,6 +252,9 @@ void main() {
           );
         }
         expect(request.headers['Authorization'], 'Bearer customer-token');
+        if (request.url.path == '/auth/profile/customer') {
+          return http.Response('{"name":"","alerts":true}', 200);
+        }
         return request.url.path == '/auth/me' ? me() : http.Response('[]', 200);
       }),
     );
@@ -243,7 +272,12 @@ void main() {
           await tester.pumpAndSettle();
           if (approval == 'approved') {
             expect(find.text('Driver rides'), findsOneWidget);
-            expect(paths, ['/auth/me', '/rides/available', '/rides/assigned']);
+            expect(paths, [
+              '/auth/me',
+              '/rides/available',
+              '/auth/profile/driver',
+              '/rides/assigned',
+            ]);
           } else {
             expect(
               find.text('Application submitted. Awaiting manual review.'),
@@ -257,11 +291,97 @@ void main() {
           expect(request.headers['Authorization'], 'Bearer driver-token');
           return switch (request.url.path) {
             '/auth/me' => me(roles: ['driver', 'customer'], approval: approval),
+            '/auth/profile/driver' => http.Response('{"alerts":true}', 200),
             '/driver/application' => http.Response('{"status":"pending"}', 200),
             _ => http.Response('[]', 200),
           };
         }),
       );
     });
+  }
+
+  testWidgets('Driver sees new ride and can decline without accepting', (
+    tester,
+  ) async {
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    final api = _Dispatch();
+    await tester.pumpWidget(
+      MaterialApp(home: RideScreen(api: api, driver: true)),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('No available rides.'), findsOneWidget);
+    api.open = true;
+    await tester.pump(const Duration(seconds: 15));
+    await tester.pumpAndSettle();
+    expect(find.text('New ride available'), findsOneWidget);
+    await tester.ensureVisible(find.byTooltip('Decline ride'));
+    await tester.tap(find.byTooltip('Decline ride'));
+    await tester.pumpAndSettle();
+    expect(api.open, isFalse);
+    expect(find.text('No available rides.'), findsOneWidget);
+  });
+
+  testWidgets('Driver settings disable foreground alerts', (tester) async {
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    final api = _Dispatch()..alerts = false;
+    await tester.pumpWidget(
+      MaterialApp(home: RideScreen(api: api, driver: true)),
+    );
+    await tester.pumpAndSettle();
+    api.open = true;
+    await tester.pump(const Duration(seconds: 30));
+    expect(api.reads, 1);
+    expect(find.text('New ride available'), findsNothing);
+  });
+
+  test('Phone change uses the verified session and sends both codes only on confirmation', () async {
+    final paths = <String>[];
+    await http.runWithClient(
+      () async {
+        const api = RideApi('token');
+        await api.changePhone(account.phone);
+        await api.changePhone(
+          account.phone,
+          oldCode: '123456',
+          newCode: '234567',
+        );
+      },
+      () => MockClient((request) async {
+        expect(request.headers['Authorization'], 'Bearer token');
+        paths.add(request.url.path);
+        final data = jsonDecode(request.body);
+        expect(data['phone'], account.phone);
+        if (request.url.path.endsWith('/request')) {
+          expect(data.length, 1);
+          return http.Response('{}', 200);
+        }
+        expect(data['old_code'], '123456');
+        expect(data['new_code'], '234567');
+        return http.Response('', 204);
+      }),
+    );
+    expect(paths, ['/auth/phone/request', '/auth/phone/confirm']);
+  });
+}
+
+class _Dispatch extends _Trips {
+  bool open = false;
+  int reads = 0;
+  bool alerts = true;
+  @override
+  Future<Map<String, dynamic>> profile(String role) async => {'alerts': alerts};
+  @override
+  Future<List<Map<String, dynamic>>> list({required bool driver}) async {
+    reads++;
+    return [
+      if (open)
+        {'id': 42, 'pickup': 'Start', 'dropoff': 'End', 'status': 'requested'},
+    ];
+  }
+
+  @override
+  Future<void> decline(int id) async {
+    expect(id, 42);
+    open = false;
   }
 }

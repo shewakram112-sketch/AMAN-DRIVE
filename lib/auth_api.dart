@@ -37,7 +37,7 @@ class AuthApi {
         .post(
           uri,
           headers: {'Content-Type': 'application/json'},
-          body: jsonEncode({'key': key, if (role != null) 'role': role}),
+          body: jsonEncode({'key': key, 'role': ?role}),
         )
         .timeout(_requestTimeout);
     if (response.statusCode != 200) {

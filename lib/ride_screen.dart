@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import 'account_menu.dart';
@@ -46,7 +48,11 @@ class _RideScreenState extends State<RideScreen> {
       _preferencesFailed = false;
     });
     try {
-      final prefs = await CustomerPreferences.load(account.id);
+      final prefs = await CustomerPreferences.fetch(
+        widget.api,
+        AccountRole.customer,
+        account.id,
+      );
       if (!mounted) return;
       _preferences = prefs;
       if (!_saving && _vehicle == null && !_routing && _routeMessage == null) {
@@ -78,8 +84,73 @@ class _RideScreenState extends State<RideScreen> {
       _loadPreferences(widget.account!);
     }
     _dropoff.addListener(_clearRoute);
-    _rides = widget.api.list(driver: widget.driver);
+    _rides = widget.driver ? _available() : widget.api.list(driver: false);
+    if (widget.driver) {
+      _initDriver();
+      _poll = Timer.periodic(const Duration(seconds: 15), (_) => _checkRides());
+    }
     if (widget.driver) _assignedRides = widget.api.listAssigned();
+  }
+
+  Timer? _poll;
+  bool _checking = false;
+  bool _alerts = false;
+  Set<int>? _seen;
+
+  Future<void> _initDriver() async {
+    try {
+      final profile = await widget.api.profile('driver');
+      if (mounted) _alerts = profile['alerts'] == true;
+    } catch (_) {
+      // Manual refresh remains available during network interruptions.
+    }
+  }
+
+  Future<List<Map<String, dynamic>>> _available() async {
+    final rides = await widget.api.list(driver: true);
+    if (mounted) _seen = rides.map((r) => r['id'] as int).toSet();
+    return rides;
+  }
+
+  Future<void> _checkRides() async {
+    if (!mounted ||
+        _saving ||
+        _checking ||
+        !_alerts ||
+        WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed ||
+        ModalRoute.of(context)?.isCurrent != true) {
+      return;
+    }
+    _checking = true;
+    final previous = _rides;
+    try {
+      final rides = await widget.api.list(driver: true);
+      if (!mounted ||
+          previous != _rides ||
+          _saving ||
+          !_alerts ||
+          ModalRoute.of(context)?.isCurrent != true) {
+        return;
+      }
+      final ids = rides.map((r) => r['id'] as int).toSet();
+      final added = ids.difference(_seen ?? {});
+      if (_seen == null ||
+          added.isNotEmpty ||
+          _seen!.difference(ids).isNotEmpty) {
+        setState(() {
+          _rides = Future.value(rides);
+        });
+      }
+      _seen = ids;
+      if (added.isNotEmpty) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('New ride available')));
+      }
+    } on Exception {
+      // Keep the last visible list and retry on the next tick.
+    } finally {
+      _checking = false;
+    }
   }
 
   void _clearRoute() {
@@ -150,6 +221,7 @@ class _RideScreenState extends State<RideScreen> {
 
   @override
   void dispose() {
+    _poll?.cancel();
     _pickup.dispose();
     _dropoff.dispose();
     _fareOffer.dispose();
@@ -157,7 +229,7 @@ class _RideScreenState extends State<RideScreen> {
   }
 
   void _reload() {
-    final rides = widget.api.list(driver: widget.driver);
+    final rides = widget.driver ? _available() : widget.api.list(driver: false);
     final assignedRides = widget.driver ? widget.api.listAssigned() : null;
     setState(() {
       _rides = rides;
@@ -334,6 +406,7 @@ class _RideScreenState extends State<RideScreen> {
               tooltip: 'Refresh rides',
             ),
           AccountMenu(
+            onAlerts: (enabled) => _alerts = enabled,
             api: widget.api,
             role: widget.driver ? AccountRole.driver : AccountRole.customer,
           ),
@@ -703,6 +776,7 @@ class _RideScreenState extends State<RideScreen> {
       );
     }
     return CustomerProfile(
+      api: widget.api,
       account: account,
       preferences: _preferences,
       onSaved: (prefs) {
@@ -723,7 +797,18 @@ class _RideScreenState extends State<RideScreen> {
         ?.toLocal();
     return Card(
       child: ListTile(
-        leading: widget.driver
+        leading: canAccept && ride['negotiated'] != true
+            ? IconButton(
+                icon: const Icon(Icons.close),
+                tooltip: 'Decline ride',
+                onPressed: _saving
+                    ? null
+                    : () => _save(
+                        () => widget.api.decline(ride['id'] as int),
+                        'Ride declined.',
+                      ),
+              )
+            : widget.driver
             ? null
             : const Icon(Icons.directions_car_outlined),
         title: Text('${ride['pickup']} → ${ride['dropoff']}'),

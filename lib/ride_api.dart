@@ -188,6 +188,28 @@ class RideApi {
     await _send('/rides/$id/offers/lock', body: {'offer_id': offerId});
   }
 
+  Future<Map<String, dynamic>> profile(String role) async =>
+      await _send('/auth/profile/$role') as Map<String, dynamic>;
+
+  Future<void> saveProfile(String role, Map<String, Object?> values) async {
+    await _send('/auth/profile/$role', body: values);
+  }
+
+  Future<void> changePhone(
+    String number, {
+    String? oldCode,
+    String? newCode,
+  }) async {
+    await _send(
+      oldCode == null ? '/auth/phone/request' : '/auth/phone/confirm',
+      body: {'phone': number, 'old_code': ?oldCode, 'new_code': ?newCode},
+    );
+  }
+
+  Future<void> decline(int id) async {
+    await _send('/rides/$id/decline', body: const {});
+  }
+
   Future<void> accept(int id) async {
     await _send('/rides/$id/accept', body: const {});
   }
@@ -311,6 +333,7 @@ class RideApi {
         detail ?? 'Request failed (HTTP ${response.statusCode}).',
       );
     }
+    if (response.statusCode == 204) return null;
     return jsonDecode(response.body);
   }
 }

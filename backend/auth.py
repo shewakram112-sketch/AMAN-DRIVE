@@ -34,8 +34,10 @@ def require_auth_mode():
     return mode
 
 
-def code_digest(phone, code, mode, *, deletion=False):
+def code_digest(phone, code, mode, *, deletion=False, change=None):
     purpose = "otp" if mode == "development" else "otp:spext"
+    if change:
+        purpose += f":change:{change}"
     if deletion:
         purpose += ":deletion"
     return hmac.new(
@@ -90,7 +92,7 @@ def request_deletion_code(body: PhoneRequest):
     return {"status": "accepted"}
 
 
-def _request_otp(body, *, deletion=False):
+def _request_otp(body, *, deletion=False, change=None):
     mode = require_auth_mode()
     if mode == "development" and body.phone != os.getenv("DEV_TEST_PHONE"):
         raise HTTPException(
@@ -129,7 +131,7 @@ def _request_otp(body, *, deletion=False):
                    OR otp_challenges.expires_at <= NOW())
             RETURNING phone
             """,
-            (body.phone, code_digest(body.phone, code, mode, deletion=deletion)),
+            (body.phone, code_digest(body.phone, code, mode, deletion=deletion, change=change)),
         ).fetchone()
 
         if row is None:
@@ -200,6 +202,23 @@ class DevLoginRequest(BaseModel):
     role: Literal["customer", "driver"]
 
 
+def mobile_schema_ready(conn):
+    # During a rolling deployment the existing endpoints must also work on 031.
+    return conn.execute("SELECT to_regclass('ride_declines') IS NOT NULL").fetchone()[0]
+
+
+def create_session(conn, token, uid, role, hours):
+    digest = token_digest(token)
+    conn.execute(
+        """INSERT INTO auth_sessions (token_hash, user_id, expires_at)
+           VALUES (%s, %s, NOW() + make_interval(hours => %s))""",
+        (digest, uid, hours),
+    )
+    if mobile_schema_ready(conn):
+        conn.execute("UPDATE auth_sessions SET selected_role=%s WHERE token_hash=%s",
+                     (role, digest))
+
+
 @router.post("/dev-login", include_in_schema=False)
 def dev_login(body: DevLoginRequest, response: Response):
     require_dev_login(body.key)
@@ -219,13 +238,7 @@ def dev_login(body: DevLoginRequest, response: Response):
         if user is None:
             raise HTTPException(403, "Test account is not provisioned for this role")
         token = DEV_SESSION_PREFIX + secrets.token_urlsafe(32)
-        conn.execute(
-            """
-            INSERT INTO auth_sessions (token_hash, user_id, expires_at)
-            VALUES (%s, %s, NOW() + INTERVAL '1 hour')
-            """,
-            (token_digest(token), user[0]),
-        )
+        create_session(conn, token, user[0], body.role, 1)
     return {"access_token": token}
 
 
@@ -314,14 +327,7 @@ def _verify_otp(body, *, deletion=False):
                             (user_id,),
                         )
                     token = secrets.token_urlsafe(32)
-                    conn.execute(
-                        """
-                        INSERT INTO auth_sessions
-                          (token_hash, user_id, expires_at)
-                        VALUES (%s, %s, NOW() + INTERVAL '24 hours')
-                        """,
-                        (token_digest(token), user_id),
-                    )
+                    create_session(conn, token, user_id, body.role, 24)
                     result = {
                         "mode": mode,
                         "access_token": token,
@@ -378,7 +384,7 @@ def current_user(
     with connect_db() as conn:
         user = conn.execute(
             """
-            SELECT u.id, u.phone
+            SELECT u.id, u.phone, to_jsonb(s)->>'selected_role'
             FROM auth_sessions s JOIN users u ON u.id = s.user_id
             WHERE s.token_hash = %s AND s.expires_at > NOW()
               AND s.revoked_at IS NULL
@@ -391,8 +397,8 @@ def current_user(
                 headers={"WWW-Authenticate": "Bearer"},
             )
         roles = conn.execute(
-            "SELECT role FROM user_roles WHERE user_id = %s ORDER BY role",
-            (user[0],),
+            "SELECT role FROM user_roles WHERE user_id = %s AND role = COALESCE(%s,role) ORDER BY role",
+            (user[0], user[2]),
         ).fetchall()
         driver = conn.execute(
             "SELECT approval_status FROM driver_profiles WHERE user_id = %s",

@@ -25,7 +25,26 @@ class Sessions {
 
   static Future<void> leave() => storage.delete(key: _active);
 
-  static Future<void> logout(AccountRole role) async {
+  static Future<bool> logout(AccountRole role, {http.Client? client}) async {
+    final token = await storage.read(key: _key(role));
+    await forget(role);
+    if (token == null) return true;
+    final base = ApiConfig.apiBaseUrl.trim().replaceAll(RegExp(r'/+$'), '');
+    final uri = Uri.parse('$base/auth/logout');
+    final headers = {'Authorization': 'Bearer $token'};
+    try {
+      final response =
+          await (client == null
+                  ? http.post(uri, headers: headers)
+                  : client.post(uri, headers: headers))
+              .timeout(const Duration(seconds: 6));
+      return response.statusCode == 204 || response.statusCode == 401;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<void> forget(AccountRole role) async {
     await storage.delete(key: _key(role));
     if (await active() == role) await leave();
   }
@@ -43,7 +62,7 @@ class Sessions {
     if (token == null || token.isEmpty) return null;
     final account = await validate(role, token, client: client);
     if (account == null) {
-      await logout(role);
+      await forget(role);
       return null;
     }
     return (token: token, account: account);

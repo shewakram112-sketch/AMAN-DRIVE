@@ -28,13 +28,23 @@ Future<void> returnToWelcome(
   AccountRole? logout,
 }) async {
   try {
+    bool revoked = true;
     if (logout == null) {
       await Sessions.leave();
     } else {
-      await Sessions.logout(logout);
+      revoked = await Sessions.logout(logout);
     }
     if (!context.mounted) return;
     ScaffoldMessenger.of(context).clearSnackBars();
+    if (!revoked) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Signed out on this device. Server sign-out could not be confirmed.',
+          ),
+        ),
+      );
+    }
     Navigator.of(context).pushAndRemoveUntil<void>(
       MaterialPageRoute(builder: (_) => const WelcomeScreen()),
       (_) => false,
