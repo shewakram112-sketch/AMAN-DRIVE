@@ -1,0 +1,63 @@
+name: Build AMAN DRIVE Debug APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      api_base_url:
+        description: Render backend HTTPS URL
+        required: true
+        default: 'https://aman-drive-uiek.onrender.com'
+        type: string
+  push:
+    branches:
+      - main
+    paths:
+      - 'lib/api_config.dart'
+      - 'pubspec.yaml'
+      - 'assets/images/aman_drive_logo.png'
+      - '.github/workflows/debug-apk.yml'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Install Dependencies
+        run: flutter pub get
+
+      - name: Normalize logo image for launcher icon
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y imagemagick
+          identify assets/images/aman_drive_logo.png
+          convert assets/images/aman_drive_logo.png -background black -alpha remove -alpha off -resize 1024x1024\! PNG24:assets/images/aman_drive_launcher.png
+          identify assets/images/aman_drive_launcher.png
+
+      - name: Generate Android launcher icons
+        run: dart run flutter_launcher_icons
+
+      - name: Build Debug APK
+        env:
+          API_BASE_URL: ${{ github.event_name == 'workflow_dispatch' && inputs.api_base_url || 'https://aman-drive-uiek.onrender.com' }}
+        run: flutter build apk --debug --dart-define=API_BASE_URL="$API_BASE_URL"
+
+      - name: Upload Debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: AMAN-DRIVE-DEBUG-APK
+          path: build/app/outputs/flutter-apk/app-debug.apk
+          if-no-files-found: error

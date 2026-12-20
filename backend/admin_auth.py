@@ -24,12 +24,19 @@ class AdminLogin(BaseModel):
 
 
 def _password_hash(password, salt):
-    return hashlib.scrypt(password.encode(), salt=salt, n=32768, r=8, p=3,
-                          maxmem=64 * 1024 * 1024, dklen=32)
+    return hashlib.scrypt(
+        password.encode(),
+        salt=salt,
+        n=32768,
+        r=8,
+        p=3,
+        maxmem=64 * 1024 * 1024,
+        dklen=32,
+    )
 
 
 def _invalid_login():
-    return HTTPException(401, "Invalid admin credentials or sign-in temporarily unavailable")
+    return HTTPException(401, "Invalid admin email or password")
 
 
 @router.post("/login")
@@ -39,22 +46,30 @@ def login(response: Response, body: Any = Body()):
         data = AdminLogin.model_validate(body)
     except ValueError:
         raise _invalid_login() from None
+
     response.headers["Cache-Control"] = "no-store"
     email = data.email.strip().lower()
     token = None
+
     with connect_db() as conn, conn.cursor(row_factory=dict_row) as cur:
         cur.execute(
             """
             SELECT user_id, salt, password_hash, can_review_drivers, can_manage_pricing,
                    COALESCE(blocked_until > clock_timestamp(), FALSE) AS blocked
-            FROM admin_credentials WHERE email = %s FOR UPDATE
+            FROM admin_credentials
+            WHERE email = %s
+            FOR UPDATE
             """,
             (email,),
         )
         row = cur.fetchone()
+
         if row and row["blocked"]:
             raise _invalid_login()
-        digest = _password_hash(data.password, row["salt"] if row else bytes(16))
+
+        salt = row["salt"] if row else bytes(16)
+        digest = _password_hash(data.password, salt)
+
         if row and hmac.compare_digest(digest, row["password_hash"]):
             token = secrets.token_urlsafe(32)
             cur.execute(
@@ -65,7 +80,10 @@ def login(response: Response, body: Any = Body()):
                 """,
                 (row["user_id"],),
             )
-            cur.execute("DELETE FROM admin_sessions WHERE user_id = %s AND expires_at <= now()", (row["user_id"],))
+            cur.execute(
+                "DELETE FROM admin_sessions WHERE user_id = %s AND expires_at <= now()",
+                (row["user_id"],),
+            )
             cur.execute(
                 "INSERT INTO admin_sessions VALUES (%s, %s, now() + interval '1 hour')",
                 (admin_token_hash(token), row["user_id"]),
@@ -81,8 +99,10 @@ def login(response: Response, body: Any = Body()):
                 """,
                 (row["user_id"],),
             )
+
     if token is None:
         raise _invalid_login()
+
     return {
         "access_token": token,
         "can_review_drivers": row["can_review_drivers"],
@@ -90,24 +110,28 @@ def login(response: Response, body: Any = Body()):
     }
 
 
-
 @router.post("/logout", status_code=204)
 def logout(credentials=Depends(bearer), admin=Depends(current_admin)):
     with connect_db() as conn:
-        conn.execute("DELETE FROM admin_sessions WHERE token_hash = %s",
-                     (admin_token_hash(credentials.credentials),))
+        conn.execute(
+            "DELETE FROM admin_sessions WHERE token_hash = %s",
+            (admin_token_hash(credentials.credentials),),
+        )
     return Response(status_code=204)
 
 
 def provision():
     import argparse
 
-    parser = argparse.ArgumentParser(description="Create or rotate existing user's admin login")
+    parser = argparse.ArgumentParser(
+        description="Create or rotate an email-and-password admin login"
+    )
     parser.add_argument("user_id", type=int)
     parser.add_argument("email")
     parser.add_argument("--review-drivers", action="store_true")
     parser.add_argument("--manage-pricing", action="store_true")
     args = parser.parse_args()
+
     email = args.email.strip().lower()
     if not EMAIL.fullmatch(email) or len(email) > 254:
         parser.error("Enter a valid email address")
@@ -115,9 +139,11 @@ def provision():
         parser.error("Select at least one permission")
     if not sys.stdin.isatty() or not sys.stdout.isatty():
         parser.error("Use a private interactive terminal")
+
     password = getpass.getpass("New admin password: ")
     if not 15 <= len(password) <= 256 or password != getpass.getpass("Repeat password: "):
         parser.error("Passwords must match and have 15 to 256 characters")
+
     salt = secrets.token_bytes(16)
     with connect_db() as conn:
         conn.execute(
@@ -125,18 +151,30 @@ def provision():
             INSERT INTO admin_credentials
                 (user_id, email, salt, password_hash, can_review_drivers, can_manage_pricing)
             VALUES (%s, %s, %s, %s, %s, %s)
-            ON CONFLICT (user_id) DO UPDATE SET email = EXCLUDED.email, salt = EXCLUDED.salt,
+            ON CONFLICT (user_id) DO UPDATE SET
+                email = EXCLUDED.email,
+                salt = EXCLUDED.salt,
                 password_hash = EXCLUDED.password_hash,
                 can_review_drivers = EXCLUDED.can_review_drivers,
                 can_manage_pricing = EXCLUDED.can_manage_pricing,
-                totp_nonce = NULL, last_totp_step = NULL,
-                failed_attempts = 0, blocked_until = NULL
+                failed_attempts = 0,
+                blocked_until = NULL
             """,
-            (args.user_id, email, salt, _password_hash(password, salt),
-             args.review_drivers, args.manage_pricing),
+            (
+                args.user_id,
+                email,
+                salt,
+                _password_hash(password, salt),
+                args.review_drivers,
+                args.manage_pricing,
+            ),
         )
-        conn.execute("DELETE FROM admin_sessions WHERE user_id = %s", (args.user_id,))
-    print("Admin login saved. Previous admin sessions were revoked.")
+        conn.execute(
+            "DELETE FROM admin_sessions WHERE user_id = %s",
+            (args.user_id,),
+        )
+
+    print("Password-only admin login saved. Previous admin sessions were revoked.")
 
 
 if __name__ == "__main__":
