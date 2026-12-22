@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 from psycopg.errors import UniqueViolation
 from psycopg.rows import dict_row
-from auth import connect_db, current_user, require_approved_driver, mobile_schema_ready
+from auth import customer_profile_ready, connect_db, current_user, require_approved_driver, mobile_schema_ready
 from fares import BookingMode, DEFAULT_COMMISSION_BPS, VehicleType, estimate_fare, transport_commission
 
 router = APIRouter(prefix="/rides", tags=["rides"])
@@ -264,6 +264,12 @@ def create_ride(body: RideRequest, user=Depends(current_user)):
 
     try:
         with connect_db() as conn:
+            if customer_profile_ready(conn) and not conn.execute(
+                """SELECT 1 FROM user_roles r JOIN users u ON u.id=r.user_id
+                   WHERE r.user_id=%s AND r.role='customer' AND u.phone_verified_at IS NOT NULL
+                     AND btrim(r.display_name) <> ''""", (user["user_id"],)
+            ).fetchone():
+                raise HTTPException(403, "Complete customer registration first")
             with conn.cursor(row_factory=dict_row) as cur:
                 cur.execute(
                     """

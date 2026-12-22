@@ -1,6 +1,8 @@
 """Run with httpx2 and the existing local PostgreSQL test instance (001-031).
 All schema and fixture changes run inside a transaction that is rolled back.
 """
+import base64
+import io
 import os
 import secrets
 import unittest
@@ -9,6 +11,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
+from PIL import Image
 import admin_auth
 import auth
 import driver_documents
@@ -26,6 +29,10 @@ class MobileTest(unittest.TestCase):
         migration = Path("migrations/032_mobile_accounts.sql").read_text()
         for _ in range(0 if self._testMethodName == "test_previous_schema" else 2):
             db.execute(migration.strip().removeprefix("BEGIN;").removesuffix("COMMIT;"))
+        if self._testMethodName not in ("test_previous_schema", "test_session_upgrade"):
+            migration = Path("migrations/033_customer_profile.sql").read_text()
+            for _ in range(2):
+                db.execute(migration.strip().removeprefix("BEGIN;").removesuffix("COMMIT;"))
         self.db = db
 
         class Connection:
@@ -96,6 +103,72 @@ class MobileTest(unittest.TestCase):
         self.assertEqual(self.call("/auth/me",token)["phone"],old)
         self.assertEqual(self.call("/auth/me",other)["phone"],new)
 
+    def test_session_upgrade(self):
+        phone = self.phone()
+        token = self.login(phone, "customer")
+        uid = self.call("/auth/me", token)["user_id"]
+        auth.create_session(self.db, "short", uid, "customer", 1)
+        auth.create_session(self.db, "driver", uid, "driver", 24)
+        migration = Path("migrations/033_customer_profile.sql").read_text()
+        self.db.execute(migration.strip().removeprefix("BEGIN;").removesuffix("COMMIT;"))
+        for key in (token, "short", "driver"):
+            persistent = self.db.execute(
+                "SELECT expires_at='infinity' FROM auth_sessions WHERE token_hash=%s",
+                (auth.token_digest(key),)).fetchone()[0]
+            self.assertEqual(persistent, key == token)
+        self.db.execute("UPDATE users SET phone_verified_at=NULL WHERE id=%s", (uid,))
+        self.call("/auth/profile/customer", token, {"name": "Test user"}, 403)
+
+    def test_registration_and_persistent_login(self):
+        path = "/auth/profile/customer"
+        phone = self.phone()
+        token = self.login(phone, "customer")
+        self.assertTrue(self.call(path, token)["needs_registration"])
+        self.call("/rides", token, dict(pickup="Start", dropoff="End"), 403)
+        self.call(path, token, {"name": "  "}, 422)
+        self.call(path, token, {"name": "First Last"}, 204)
+        self.assertIsNone(self.call(path, token)["avatar_url"])
+        self.assertTrue(self.db.execute(
+            "SELECT expires_at='infinity' FROM auth_sessions WHERE token_hash=%s",
+            (auth.token_digest(token),)).fetchone()[0])
+        with TestClient(main.app) as reopened:
+            self.assertEqual(reopened.get("/auth/me", headers={
+                "Authorization": f"Bearer {token}"}).json()["phone"], phone)
+        self.call("/auth/logout", token, {}, 204)
+        self.call(path, token, status=401)
+        self.cooldown(phone)
+        restored = self.call(path, self.login(phone, "customer"))
+        self.assertEqual(restored["name"], "First Last")
+        self.assertFalse(restored["needs_registration"])
+
+    def test_private_picture_and_edits(self):
+        path = "/auth/profile/customer"
+        token = self.login(self.phone(), "customer")
+        def picture(color, fmt="PNG"):
+            out = io.BytesIO()
+            Image.new("RGB", (500, 400), color).save(out, fmt)
+            return base64.b64encode(out.getvalue()).decode()
+        self.call(path, token, dict(name="Customer", picture="bad"), 422)
+        self.call(path, token, dict(name="Customer", picture=picture("red"),
+                  email="owner@example.invalid", addresses=["Home address"]), 204)
+        first = self.call(path, token)["avatar_url"]
+        self.assertTrue(first.startswith("data:image/jpeg;base64,"))
+        other = self.login(self.phone(), "customer")
+        profile = self.call(path, other)
+        self.assertIsNone(profile["avatar_url"])
+        self.assertIsNone(profile["email"])
+        self.assertEqual(profile["addresses"], [])
+        self.call(path, other, dict(name="Other", user_id=1), 422)
+        self.call(path, token, dict(name="Edited"), 204)
+        updated = self.call(path, token)
+        self.assertEqual(updated["name"], "Edited")
+        self.assertEqual(updated["avatar_url"], first)
+        for fmt in ("JPEG", "WEBP"):
+            self.call(path, token, dict(name="Edited", picture=picture("blue", fmt)), 204)
+            self.assertNotEqual(self.call(path, token)["avatar_url"], first)
+        self.call(path, token, dict(name="Edited", picture=None), 204)
+        self.assertIsNone(self.call(path, token)["avatar_url"])
+
     def test_separate_profile_and_logout(self):
         number = self.phone()
         customer = self.login(number, "customer")
@@ -128,6 +201,7 @@ class MobileTest(unittest.TestCase):
 
     def test_booking_review_and_completion(self):
         customer = self.login(self.phone(), "customer")
+        self.call("/auth/profile/customer", customer, {"name": "Test rider"}, 204)
         admin_id = self.db.execute("INSERT INTO users(phone) VALUES (%s) RETURNING id",
                                    (self.phone(),)).fetchone()[0]
         salt, password = secrets.token_bytes(16), secrets.token_hex(18)

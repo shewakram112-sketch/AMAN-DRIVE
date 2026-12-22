@@ -1,6 +1,10 @@
 """Authenticated mobile profiles. The login phone belongs to users, not a role."""
+import base64
 import hmac
-from typing import Literal
+import io
+from typing import Annotated, Literal
+
+from PIL import Image, ImageOps
 
 import psycopg
 from fastapi import APIRouter, Depends, HTTPException, Response
@@ -18,6 +22,32 @@ class Settings(BaseModel):
     name: str = Field(max_length=60)
     vehicle: VehicleType | None = None
     alerts: bool = True
+    email: str | None = Field(None, max_length=254, pattern=r"^[^@\s]+@[^@\s]+[.][^@\s]+$")
+    picture: str | None = Field(None, max_length=6990508, repr=False)
+    addresses: list[Annotated[str, Field(min_length=1, max_length=200)]] = Field(
+        default_factory=list, max_length=20
+    )
+
+
+def avatar_url(encoded):
+    if encoded is None:
+        return None
+    try:
+        raw = base64.b64decode(encoded, validate=True)
+        if len(raw) > 5 * 1024 * 1024:
+            raise ValueError
+        with Image.open(io.BytesIO(raw), formats=("JPEG", "PNG", "WEBP")) as image:
+            if image.width * image.height > 16000000 or getattr(image, "is_animated", False):
+                raise ValueError
+            image.thumbnail((384, 384))
+            rgb = ImageOps.exif_transpose(image).convert("RGB")
+            rgb.info.clear()
+            output = io.BytesIO()
+            rgb.save(output, "JPEG", quality=85)
+        # A private data URL avoids public files, stale paths and orphan uploads.
+        return "data:image/jpeg;base64," + base64.b64encode(output.getvalue()).decode()
+    except (ValueError, OSError, SyntaxError, Image.DecompressionBombError):
+        raise HTTPException(422, "Choose a JPEG, PNG or WebP up to 5 MB and 16 MP") from None
 
 
 def check_role(user, role):
@@ -32,6 +62,21 @@ def profile(role: Role, response: Response, user=Depends(auth.current_user)):
     with auth.connect_db() as conn:
         if not auth.mobile_schema_ready(conn):
             raise HTTPException(503, "Profiles are not available yet")
+        if role == "customer":
+            if not auth.customer_profile_ready(conn):
+                raise HTTPException(503, "Customer profile migration required")
+            row = conn.execute(
+                """SELECT r.display_name, r.preferred_vehicle, r.ride_alerts, u.phone,
+                          u.full_name, r.customer_email, r.avatar_url, r.saved_addresses
+                   FROM user_roles r JOIN users u ON u.id=r.user_id
+                   WHERE r.user_id=%s AND r.role='customer'""", (user["user_id"],)
+            ).fetchone()
+            if not row:
+                raise HTTPException(403, "Role unavailable")
+            return {"name": row[0] or row[4] or "", "vehicle": row[1], "alerts": row[2],
+                    "phone": row[3], "email": row[5], "avatar_url": row[6],
+                    "addresses": row[7], "configured": row[0] is not None,
+                    "needs_registration": not (row[0] or "").strip()}
         row = conn.execute(
             """SELECT r.display_name, r.preferred_vehicle, r.ride_alerts,
                       u.phone, u.full_name, a.details->>'full_name'
@@ -49,16 +94,41 @@ def profile(role: Role, response: Response, user=Depends(auth.current_user)):
 @router.post("/profile/{role}", status_code=204)
 def save_profile(role: Role, body: Settings, user=Depends(auth.current_user)):
     check_role(user, role)
+    optional = body.model_fields_set & {"email", "picture", "addresses"}
+    if role == "customer" and not body.name:
+        raise HTTPException(422, "Full name required")
+    if role == "driver" and optional:
+        raise HTTPException(422, "Customer settings only")
     if role == "driver" and body.vehicle is not None:
         raise HTTPException(422, "Driver vehicles require application review")
     with auth.connect_db() as conn:
         if not auth.mobile_schema_ready(conn):
             raise HTTPException(503, "Profiles are not available yet")
-        conn.execute(
-            """UPDATE user_roles SET display_name=%s, preferred_vehicle=%s, ride_alerts=%s
+        if role == "customer":
+            if not auth.customer_profile_ready(conn):
+                raise HTTPException(503, "Customer profile migration required")
+            if not conn.execute(
+                "SELECT 1 FROM users WHERE id=%s AND phone_verified_at IS NOT NULL",
+                (user["user_id"],)
+            ).fetchone():
+                raise HTTPException(403, "Verify your mobile number first")
+            conn.execute(
+                """UPDATE user_roles SET
+                    display_name=%s, preferred_vehicle=%s, ride_alerts=%s,
+                    customer_email=CASE WHEN %s THEN %s ELSE customer_email END,
+                    avatar_url=CASE WHEN %s THEN %s ELSE avatar_url END,
+                    saved_addresses=CASE WHEN %s THEN %s::text[] ELSE saved_addresses END
+                   WHERE user_id=%s AND role='customer'""",
+                (body.name, body.vehicle, body.alerts,
+                 "email" in optional, body.email, "picture" in optional, avatar_url(body.picture),
+                 "addresses" in optional, body.addresses, user["user_id"]),
+            )
+        else:
+            conn.execute(
+                """UPDATE user_roles SET display_name=%s, preferred_vehicle=%s, ride_alerts=%s
                WHERE user_id=%s AND role=%s""",
-            (body.name, body.vehicle, body.alerts, user["user_id"], role),
-        )
+                (body.name, body.vehicle, body.alerts, user["user_id"], role),
+            )
     return Response(status_code=204)
 
 

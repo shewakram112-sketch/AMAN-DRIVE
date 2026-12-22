@@ -55,6 +55,7 @@ class _RideScreenState extends State<RideScreen> {
       );
       if (!mounted) return;
       _preferences = prefs;
+      if (!prefs.needsRegistration) _reload();
       if (!_saving && _vehicle == null && !_routing && _routeMessage == null) {
         _vehicle = prefs.vehicle;
       }
@@ -84,7 +85,11 @@ class _RideScreenState extends State<RideScreen> {
       _loadPreferences(widget.account!);
     }
     _dropoff.addListener(_clearRoute);
-    _rides = widget.driver ? _available() : widget.api.list(driver: false);
+    _rides = widget.driver
+        ? _available()
+        : widget.account == null
+        ? widget.api.list(driver: false)
+        : Future.value([]);
     if (widget.driver) {
       _initDriver();
       _poll = Timer.periodic(const Duration(seconds: 15), (_) => _checkRides());
@@ -362,8 +367,56 @@ class _RideScreenState extends State<RideScreen> {
     if (mounted && selected != null) _dropoff.text = selected;
   }
 
+  void _selectTab(int index) {
+    if (_saving || index == _tab) return;
+    FocusScope.of(context).unfocus();
+    setState(() => _tab = index);
+    if (index == 1) _reload();
+  }
+
+  Widget _bookingTitle() {
+    return Row(
+      children: [
+        CustomerAvatar(_preferences.picture),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text(
+                'Book a ride',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              Text(
+                _preferences.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (!widget.driver &&
+        widget.account != null &&
+        (_loadingPreferences ||
+            _preferencesFailed ||
+            _preferences.needsRegistration)) {
+      return Scaffold(
+        appBar: AppBar(
+          title: const Text('Customer profile'),
+          actions: [AccountMenu(api: widget.api, role: AccountRole.customer)],
+        ),
+        body: SafeArea(child: _profile()),
+      );
+    }
     const titles = ['Book a ride', 'My trips', 'Help', 'My profile'];
     return Scaffold(
       backgroundColor: widget.driver ? null : const Color(0xfff4f8f6),
@@ -371,12 +424,7 @@ class _RideScreenState extends State<RideScreen> {
           ? null
           : NavigationBar(
               selectedIndex: _tab,
-              onDestinationSelected: (index) {
-                if (_saving || index == _tab) return;
-                FocusScope.of(context).unfocus();
-                setState(() => _tab = index);
-                if (index == 1) _reload();
-              },
+              onDestinationSelected: _selectTab,
               destinations: const [
                 NavigationDestination(
                   icon: Icon(Icons.local_taxi_outlined),
@@ -397,7 +445,9 @@ class _RideScreenState extends State<RideScreen> {
               ],
             ),
       appBar: AppBar(
-        title: Text(widget.driver ? 'Driver rides' : titles[_tab]),
+        title: !widget.driver && _tab == 0 && _preferences.name.isNotEmpty
+            ? _bookingTitle()
+            : Text(widget.driver ? 'Driver rides' : titles[_tab]),
         actions: [
           if (_tab < 2)
             IconButton(
@@ -779,7 +829,10 @@ class _RideScreenState extends State<RideScreen> {
       api: widget.api,
       account: account,
       preferences: _preferences,
+      onTab: _selectTab,
+      onBusy: (busy) => setState(() => _saving = busy),
       onSaved: (prefs) {
+        if (_preferences.needsRegistration) _reload();
         setState(() {
           if (prefs.vehicle != _preferences.vehicle &&
               (_vehicle == null || _vehicle == _preferences.vehicle)) {

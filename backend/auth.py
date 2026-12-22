@@ -207,12 +207,20 @@ def mobile_schema_ready(conn):
     return conn.execute("SELECT to_regclass('ride_declines') IS NOT NULL").fetchone()[0]
 
 
+def customer_profile_ready(conn):
+    return conn.execute(
+        "SELECT EXISTS (SELECT FROM pg_attribute WHERE attrelid='user_roles'::regclass "
+        "AND attname='avatar_url' AND NOT attisdropped)"
+    ).fetchone()[0]
+
+
 def create_session(conn, token, uid, role, hours):
     digest = token_digest(token)
     conn.execute(
         """INSERT INTO auth_sessions (token_hash, user_id, expires_at)
-           VALUES (%s, %s, NOW() + make_interval(hours => %s))""",
-        (digest, uid, hours),
+           VALUES (%s, %s, CASE WHEN %s THEN 'infinity'::timestamptz
+                   ELSE NOW() + make_interval(hours => %s) END)""",
+        (digest, uid, hours is None, hours or 0),
     )
     if mobile_schema_ready(conn):
         conn.execute("UPDATE auth_sessions SET selected_role=%s WHERE token_hash=%s",
@@ -327,12 +335,13 @@ def _verify_otp(body, *, deletion=False):
                             (user_id,),
                         )
                     token = secrets.token_urlsafe(32)
-                    create_session(conn, token, user_id, body.role, 24)
+                    persistent = body.role == "customer" and customer_profile_ready(conn)
+                    create_session(conn, token, user_id, body.role, None if persistent else 24)
                     result = {
                         "mode": mode,
                         "access_token": token,
                         "token_type": "bearer",
-                        "expires_in": 86400,
+                        "expires_in": None if persistent else 86400,
                         "user_id": user_id,
                         "selected_role": body.role,
                     }

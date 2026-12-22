@@ -31,8 +31,8 @@ class _Trips extends RideApi {
   const _Trips() : super('customer-token');
   @override
   Future<Map<String, dynamic>> profile(String role) async => {
-    'configured': false,
-    'name': '',
+    'configured': true,
+    'name': 'Existing customer',
     'alerts': true,
   };
   @override
@@ -179,6 +179,8 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Bike').last);
       await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Save settings'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Save settings'));
       await tester.pumpAndSettle();
       final saved = await CustomerPreferences.load(account.id);
@@ -212,6 +214,58 @@ void main() {
       );
     });
   }
+
+  testWidgets('Customer must enter a name but can skip picture and email', (
+    tester,
+  ) async {
+    final writes = <Map<String, dynamic>>[];
+    await http.runWithClient(
+      () async {
+        await tester.pumpWidget(
+          const MaterialApp(
+            home: RideScreen(
+              api: RideApi('customer-token'),
+              driver: false,
+              account: account,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Book a ride'), findsNothing);
+        expect(find.text(account.phone), findsOneWidget);
+        final submit = find.text('Continue without a picture');
+        await tester.ensureVisible(submit);
+        await tester.tap(submit);
+        await tester.pumpAndSettle();
+        expect(find.text('Enter your full name.'), findsOneWidget);
+        expect(writes, isEmpty);
+        await tester.pump(const Duration(seconds: 5));
+        await tester.pumpAndSettle();
+        await tester.enterText(find.byType(TextField).first, 'Customer Name');
+        await tester.ensureVisible(submit);
+        await tester.pumpAndSettle();
+        await tester.tap(submit);
+        await tester.pumpAndSettle();
+        expect(writes.single['name'], 'Customer Name');
+        expect(writes.single.containsKey('picture'), isFalse);
+        expect(find.text('Customer Name'), findsOneWidget);
+        expect(find.text('Book a ride'), findsOneWidget);
+      },
+      () => MockClient((request) async {
+        if (request.method == 'POST') {
+          writes.add(jsonDecode(request.body) as Map<String, dynamic>);
+          return http.Response('', 204);
+        }
+        if (request.url.path == '/auth/profile/customer') {
+          return http.Response(
+            '{"needs_registration":true,"name":"","alerts":true}',
+            200,
+          );
+        }
+        return http.Response('[]', 200);
+      }),
+    );
+  });
 
   testWidgets('OTP once, then cold start validates token without another OTP', (
     tester,
@@ -253,7 +307,10 @@ void main() {
         }
         expect(request.headers['Authorization'], 'Bearer customer-token');
         if (request.url.path == '/auth/profile/customer') {
-          return http.Response('{"name":"","alerts":true}', 200);
+          return http.Response(
+            '{"name":"Registered customer","alerts":true,"needs_registration":false}',
+            200,
+          );
         }
         return request.url.path == '/auth/me' ? me() : http.Response('[]', 200);
       }),
