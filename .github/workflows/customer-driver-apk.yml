@@ -5,6 +5,10 @@ on:
     paths: ['lib/**', 'android/**', 'pubspec.*', '.github/workflows/customer-driver-apk.yml']
   workflow_dispatch:
     inputs:
+      usb:
+        description: Isolated USB test server on port 18765
+        type: boolean
+        default: false
       staging_url:
         description: Optional HTTPS testing server with the matching backend
         type: string
@@ -16,6 +20,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 35
     env:
+      AMAN_USB: ${{ inputs.usb && 'true' || 'false' }}
       STAGING_URL: ${{ inputs.staging_url }}
     steps:
       - uses: actions/checkout@v5
@@ -45,7 +50,10 @@ jobs:
         run: |
           set -o pipefail
           args=()
-          if [[ -n "$STAGING_URL" ]]; then
+          if [[ "$AMAN_USB" == true ]]; then
+            test -z "$STAGING_URL"
+            args+=("--dart-define=API_BASE_URL=http://127.0.0.1:18765" "--dart-define=AMAN_USB=true")
+          elif [[ -n "$STAGING_URL" ]]; then
             args+=("--dart-define=API_BASE_URL=${STAGING_URL%/}")
           fi
           flutter build apk --debug "${args[@]}" --target-platform android-arm64 --split-per-abi --no-pub 2>&1 | tee build.log || {
@@ -60,7 +68,9 @@ jobs:
           unzip -tq "$apk"
           "$tools/apksigner" verify --min-sdk-version 35 --max-sdk-version 35 "$apk"
           "$tools/aapt" dump badging "$apk" > badging.txt
-          grep -F "package: name='com.example.aman_drive.trial'" badging.txt
+          expected=com.example.aman_drive.trial
+          if [[ "$AMAN_USB" == true ]]; then expected=com.example.aman_drive.usb; fi
+          grep -F "package: name='$expected'" badging.txt
           grep -F "native-code: 'arm64-v8a'" badging.txt
           grep -E "^(sdkVersion|targetSdkVersion):" badging.txt
           test "$(cut -d "'" -f2 < <(grep '^sdkVersion:' badging.txt))" -le 35

@@ -101,7 +101,10 @@ class DriverService : Service(), LocationListener {
             if (Build.VERSION.SDK_INT >= 29)
                 startForeground(STATUS, note, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
             else startForeground(STATUS, note)
-            require(url.startsWith("https://") && session.isNotBlank())
+            val usb = packageName.endsWith(".usb") &&
+                (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0 &&
+                url == "http://127.0.0.1:18765"
+            require((url.startsWith("https://") || usb) && session.isNotBlank())
             require(checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED)
             active = this
             for (provider in listOf(LocationManager.NETWORK_PROVIDER, LocationManager.GPS_PROVIDER)) {

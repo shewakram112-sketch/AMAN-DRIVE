@@ -73,7 +73,9 @@ android {
 
     buildTypes {
         debug {
-            if (providers.environmentVariable("AMAN_SIDE_BY_SIDE").orNull == "true") {
+            if (providers.environmentVariable("AMAN_USB").orNull == "true") {
+                applicationIdSuffix = ".usb"
+            } else if (providers.environmentVariable("AMAN_SIDE_BY_SIDE").orNull == "true") {
                 applicationIdSuffix = ".trial"
             }
         }

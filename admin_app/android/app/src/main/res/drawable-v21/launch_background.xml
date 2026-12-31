@@ -5,7 +5,5 @@
             <solid android:color="#086652" />
         </shape>
     </item>
-    <item>
-        <bitmap android:gravity="center" android:src="@mipmap/ic_launcher" />
-    </item>
+    <item android:gravity="center" android:drawable="@drawable/admin_shield" />
 </layer-list>

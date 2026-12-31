@@ -145,7 +145,10 @@ class _PhoneScreenState extends State<PhoneScreen> {
                                 );
                                 if (!context.mounted) return;
                                 final resendAfter = result['resend_after'];
-                                final message = result['sms_sent'] == true
+                                final message =
+                                    const bool.fromEnvironment('AMAN_USB')
+                                    ? 'Read the code on your test computer.'
+                                    : result['sms_sent'] == true
                                     ? 'OTP SMS sent.'
                                     : 'Development code generated. No SMS sent.';
                                 ScaffoldMessenger.of(context).showSnackBar(

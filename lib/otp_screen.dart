@@ -82,7 +82,9 @@ class _OtpScreenState extends State<OtpScreen> {
       final retryAfter = response['resend_after'];
       _code.clear();
       setState(() => _startResendTimer(retryAfter is int ? retryAfter : 60));
-      final message = response['sms_sent'] == true
+      final message = const bool.fromEnvironment('AMAN_USB')
+          ? 'Read the new code on your test computer.'
+          : response['sms_sent'] == true
           ? 'New verification SMS sent.'
           : 'New development code generated. No SMS sent.';
       ScaffoldMessenger.of(context)
