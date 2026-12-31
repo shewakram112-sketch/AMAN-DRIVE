@@ -1065,6 +1065,25 @@ def list_driver_commission(
             (user["user_id"],),
         )
         balance = cur.fetchone()
+        cur.execute("""
+            WITH totals AS (
+                SELECT (r.completed_at AT TIME ZONE 'Asia/Karachi')::date AS day,
+                       (now() AT TIME ZONE 'Asia/Karachi')::date AS today,
+                       l.transportation_fare_paisa::bigint - l.commission_paisa
+                           + coalesce(w.amount_paisa,0) AS net,
+                       r.customer_rating
+                FROM rides r JOIN driver_commission_ledger l ON l.ride_id=r.id
+                LEFT JOIN ride_waiting_requests w ON w.ride_id=r.id AND w.status='approved'
+                WHERE r.driver_user_id=%s AND r.status='completed'
+            )
+            SELECT count(*) FILTER(WHERE day=today) AS today_count,
+                   coalesce(sum(net) FILTER(WHERE day=today),0)::bigint AS today_net,
+                   coalesce(sum(net) FILTER(WHERE day>=today-6),0)::bigint AS week_net,
+                   coalesce(sum(net) FILTER(WHERE day>=date_trunc('month',today)),0)::bigint AS month_net,
+                   round(avg(customer_rating),1)::float AS rating
+            FROM totals
+        """, (user["user_id"],))
+        balance.update(cur.fetchone())
     return {
         "balance": balance,
         "entries": entries[:limit],
@@ -1335,6 +1354,27 @@ def decide_destination_change(ride_id: int, body: ChargeDecision, user=Depends(c
         return cur.fetchone()
 
 
+class HelpMessage(BaseModel):
+    message: str = Field(min_length=5, max_length=1000)
+
+
+@router.post("/{ride_id}/help", status_code=201)
+def request_trip_help(ride_id: int, body: HelpMessage, user=Depends(current_user)):
+    message = body.message.strip()
+    if len(message)<5:
+        raise HTTPException(422, "Please describe the problem")
+    with connect_db() as db, db.cursor(row_factory=dict_row) as cur:
+        ride = _ride_charge_context(cur, ride_id, user, lock=True)
+        role = "driver" if ride["driver_user_id"] == user["user_id"] else "customer"
+        cur.execute("""INSERT INTO trip_help(ride_id,sender,role,message) VALUES (%s,%s,%s,%s)
+                       ON CONFLICT DO NOTHING RETURNING id""",
+                    (ride_id,user["user_id"],role,message))
+        record = cur.fetchone()
+        if not record:
+            raise HTTPException(409, "A request is already waiting for a reply")
+        return record
+
+
 class TripAction(BaseModel):
     action: Literal["propose", "confirm", "decline", "cash", "rate", "cancel"]
     amount: int | None = Field(default=None, strict=True, gt=0, le=2147483647)
@@ -1400,6 +1440,11 @@ def get_ride(ride_id: int, user=Depends(current_user)):
                  approved_driver, user["user_id"]),
             )
             ride = cur.fetchone()
+            if ride:
+                cur.execute("""SELECT id,message,created_at,reply,replied_at FROM trip_help
+                               WHERE ride_id=%s AND sender=%s ORDER BY id DESC LIMIT 20""",
+                            (ride_id,user["user_id"]))
+                ride["help"] = cur.fetchall()
     if ride is None:
         raise HTTPException(404, "Ride not found")
     return ride

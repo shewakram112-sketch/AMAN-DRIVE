@@ -41,6 +41,9 @@ class MobileTest(unittest.TestCase):
             operations = Path("migrations/035_trip_operations.sql").read_text()
             for _ in range(2):
                 db.execute(operations.strip().removeprefix("BEGIN;").removesuffix("COMMIT;"))
+            help_sql = Path("migrations/036_trip_help.sql").read_text()
+            for _ in range(2):
+                db.execute(help_sql.strip().removeprefix("BEGIN;").removesuffix("COMMIT;"))
         self.db = db
 
         class Connection:
@@ -283,6 +286,19 @@ class MobileTest(unittest.TestCase):
         root="/admin/operations/"
         self.call(root+"ride",admin,status=403)
         self.db.execute("UPDATE admin_credentials SET can_manage_pricing=true WHERE user_id=%s",(admin_id,))
+        summary=self.call("/rides/driver-commission",second)["balance"]
+        self.assertEqual((summary["today_count"],summary["today_net"],summary["week_net"],summary["month_net"],summary["rating"]),
+                         (1,108000,108000,108000,5))
+        text={"message":"Receipt question"}
+        self.call(path+"/help",first,text,404)
+        ticket=self.call(path+"/help",customer,text,201)["id"]
+        self.call(path+"/help",customer,text,409)
+        self.assertEqual(self.call(path,second)["help"],[])
+        self.assertEqual(self.call(root+"help",admin)["items"][0]["id"],ticket)
+        reply=root+"help/"+str(ticket)
+        self.call(reply,admin,{"reply":"Receipt checked"})
+        self.call(reply,admin,{"reply":"Another answer"},409)
+        self.assertEqual(self.call(path,customer)["help"][0]["reply"],"Receipt checked")
         for scope in ["ride","customer","vehicle","driver"]:
             self.assertTrue(self.call(root+scope,admin)["items"])
         uid=self.call("/auth/me",second)["user_id"]

@@ -16,11 +16,16 @@ def operator(admin=Depends(auth.current_admin)):
 
 
 @router.get("/{scope}")
-def records(scope: Literal["customer", "driver", "vehicle", "ride"],
+def records(scope: Literal["customer", "driver", "vehicle", "ride", "help"],
             q: str = Query("", max_length=80), before: int | None = Query(None, gt=0),
             admin=Depends(operator)):
     with auth.connect_db() as db, db.cursor(row_factory=dict_row) as cur:
-        if scope == "ride":
+        if scope == "help":
+            sql = """SELECT id, 'Trip #' || ride_id || ' · ' || role AS title, sender, message, created_at,
+                            CASE WHEN reply IS NULL THEN 'Open' ELSE 'Answered' END AS status,
+                            reply, replied_at FROM trip_help"""
+            params = ()
+        elif scope == "ride":
             sql = """
                 SELECT r.id, r.pickup || ' → ' || r.dropoff AS title, r.status, r.created_at,
                        r.vehicle_type, r.customer_user_id, r.driver_user_id, r.completed_at,
@@ -50,6 +55,23 @@ def records(scope: Literal["customer", "driver", "vehicle", "ride"],
             ORDER BY id DESC LIMIT 51""", (*params, before or 9223372036854775807, q.strip()))
         rows = cur.fetchall()
         return {"items": rows[:50], "before": rows[49]["id"] if len(rows)>50 else None}
+
+
+class Reply(BaseModel):
+    reply: str = Field(min_length=2, max_length=1000)
+
+
+@router.post("/help/{ticket}")
+def answer(ticket: int, body: Reply, admin=Depends(operator)):
+    if len(body.reply.strip()) < 2:
+        raise HTTPException(422,"Enter a reply")
+    with auth.connect_db() as db:
+        changed = db.execute("""UPDATE trip_help SET reply=%s,reviewer=%s,replied_at=clock_timestamp()
+                                WHERE id=%s AND reply IS NULL""",
+                             (body.reply.strip(),admin["user_id"],ticket))
+        if not changed.rowcount:
+            raise HTTPException(409, "Request already resolved or unavailable")
+    return {"answered": True}
 
 
 class Access(BaseModel):
