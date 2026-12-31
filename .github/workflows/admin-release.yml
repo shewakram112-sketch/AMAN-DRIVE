@@ -4,10 +4,20 @@ on:
     branches: [admin-app-development]
     paths: ['admin_app/**', '.github/workflows/admin-release.yml']
   workflow_dispatch:
+    inputs:
+      signed:
+        description: Build encrypted signed APKs and AAB after mobile approval
+        type: boolean
+        default: false
+      build_number:
+        description: New Play version code for a signed build
+        type: string
+        required: false
 permissions:
   contents: read
 jobs:
   release:
+    if: ${{ !inputs.signed }}
     runs-on: ubuntu-latest
     timeout-minutes: 35
     defaults:
@@ -59,3 +69,56 @@ jobs:
           path: admin_app/ADMIN-unsigned.apk
           if-no-files-found: error
           retention-days: 7
+  signed:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/aman-drive-cloud-verified' && inputs.signed
+    runs-on: ubuntu-latest
+    environment: android-signing
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      API_BASE_URL: ${{ vars.API_BASE_URL }}
+      MAP_TILE_URL: ${{ vars.MAP_TILE_URL }}
+      MAP_TILE_ATTRIBUTION: ${{ vars.MAP_TILE_ATTRIBUTION }}
+      AMAN_APPLICATION_ID: ${{ vars.AMAN_APPLICATION_ID }}
+      BUILD_NUMBER: ${{ inputs.build_number }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Verify backend compatibility without changing data
+        run: |
+          pip install -r backend/requirements.txt httpx2==2.18.1
+          python tools/check_server.py "$API_BASE_URL"
+          bash tools/check_backend.sh
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.9'
+      - run: echo "APP_FLUTTER=$(command -v flutter)" >> "$GITHUB_ENV"
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.3'
+      - name: Build and encrypt the signed files
+        env:
+          APP_KEY: ${{ secrets.AMAN_KEYSTORE_BASE64 }}
+          ADMIN_KEY: ${{ secrets.ADMIN_KEYSTORE_BASE64 }}
+          AMAN_ANDROID_STORE_PASSWORD: ${{ secrets.AMAN_ANDROID_STORE_PASSWORD }}
+          AMAN_ANDROID_KEY_ALIAS: ${{ secrets.AMAN_ANDROID_KEY_ALIAS }}
+          AMAN_ANDROID_KEY_PASSWORD: ${{ secrets.AMAN_ANDROID_KEY_PASSWORD }}
+          ADMIN_STORE_PASSWORD: ${{ secrets.ADMIN_STORE_PASSWORD }}
+          ADMIN_KEY_ALIAS: ${{ secrets.ADMIN_KEY_ALIAS }}
+          ARCHIVE_PASSWORD: ${{ secrets.ARCHIVE_PASSWORD }}
+        run: bash tools/sign_ci.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: encrypted-android-release
+          path: release.tar.gpg
+          if-no-files-found: error
+          retention-days: 3
