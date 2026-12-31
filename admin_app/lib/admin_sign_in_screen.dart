@@ -317,6 +317,7 @@ class _AdminDashboardState extends State<_AdminDashboard> {
                     ('customer', 'Customers', Icons.people_outline),
                     ('driver', 'Drivers', Icons.badge_outlined),
                     ('vehicle', 'Vehicles', Icons.directions_car_outlined),
+                    ('help', 'Trip support', Icons.support_agent),
                     ('ride', 'Ride records', Icons.route_outlined),
                   ])
                     ListTile(

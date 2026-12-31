@@ -62,20 +62,35 @@ class _RecordsState extends State<RecordsScreen> {
 
   Future<void> _change(Map<String, dynamic> row) async {
     final block = row['blocked'] != true;
-    final verb = block ? 'Suspend' : 'Restore';
+    final support = widget.scope == 'help';
+    final verb = support
+        ? 'Reply'
+        : block
+        ? 'Suspend'
+        : 'Restore';
     final key = GlobalKey<FormState>();
     String reason = '';
     final ok = await showDialog<bool>(
       context: context,
       builder: (c) => AlertDialog(
-        title: Text('$verb ${widget.scope} #${row["id"]}?'),
+        scrollable: true,
+        title: support
+            ? Text('Reply to #${row["id"]}')
+            : Text('$verb ${widget.scope} #${row["id"]}?'),
         content: Form(
           key: key,
           child: TextFormField(
-            decoration: const InputDecoration(labelText: 'Reason for change'),
-            maxLength: 250,
+            decoration: InputDecoration(
+              labelText: support ? 'Your reply' : 'Reason for change',
+            ),
+            maxLines: support ? 5 : 1,
+            maxLength: support ? 1000 : 250,
             onChanged: (s) => reason = s.trim(),
-            validator: (v) => reason.length < 3 ? 'Enter a reason' : null,
+            validator: (v) => support
+                ? (reason.length < 2 ? 'Enter a reply' : null)
+                : reason.length < 3
+                ? 'Enter a reason'
+                : null,
           ),
         ),
         actions: [
@@ -95,6 +110,12 @@ class _RecordsState extends State<RecordsScreen> {
     if (!mounted || ok != true || _busy) return;
     setState(() => _busy = true);
     try {
+      if (support) {
+        await widget.api.reply(row['id'] as int, reason);
+        row['reply'] = reason;
+        row['status'] = 'Answered';
+        return;
+      }
       await widget.api.changeAccess(
         widget.scope,
         row['id'] as int,
@@ -113,6 +134,7 @@ class _RecordsState extends State<RecordsScreen> {
   }
 
   String _value(String k, Object v) {
+    if (k == 'message' || k == 'reply') return v.toString();
     if (k.endsWith('_paisa')) {
       return 'PKR ${((v as num) / 100).toStringAsFixed(2)}';
     }
@@ -181,7 +203,12 @@ class _RecordsState extends State<RecordsScreen> {
                   children: [
                     for (final e in r.entries)
                       if (e.value != null &&
-                          !const {'title', 'id', 'blocked'}.contains(e.key))
+                          !const {
+                            'title',
+                            'id',
+                            'blocked',
+                            'status',
+                          }.contains(e.key))
                         ListTile(
                           dense: true,
                           title: Text(e.key.replaceAll('_', ' ')),
@@ -189,7 +216,16 @@ class _RecordsState extends State<RecordsScreen> {
                             _value(e.key, e.value as Object),
                           ),
                         ),
-                    if (widget.scope != 'ride')
+                    if (widget.scope == 'help' && r['reply'] == null)
+                      OutlinedButton(
+                        onPressed: _busy ? null : () => _change(r),
+                        child: const Text('Reply'),
+                      ),
+                    if (const {
+                      'customer',
+                      'driver',
+                      'vehicle',
+                    }.contains(widget.scope))
                       OutlinedButton(
                         onPressed: _busy ? null : () => _change(r),
                         child: Text(

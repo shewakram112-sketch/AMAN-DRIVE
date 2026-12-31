@@ -12,6 +12,10 @@ class PrivacyNotice extends StatelessWidget {
       padding: const EdgeInsets.all(20),
       children: [
         const Text(
+          'Trip support messages and replies are stored with the trip for authorised staff to resolve issues. Never include passwords, ID numbers or verification codes.',
+        ),
+        const SizedBox(height: 16),
+        const Text(
           'Account and trips',
           style: TextStyle(fontWeight: FontWeight.bold),
         ),

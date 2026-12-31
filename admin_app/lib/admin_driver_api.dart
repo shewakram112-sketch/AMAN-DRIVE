@@ -77,6 +77,10 @@ class AdminDriverApi {
     );
   }
 
+  Future<void> reply(int id, String message) async {
+    await _send('/admin/operations/help/$id', body: {'reply': message});
+  }
+
   Future<http.Response> _send(String path, {Map<String, Object>? body}) async {
     final uri = adminApiUri(path);
     final headers = {'Authorization': 'Bearer $token'};

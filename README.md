@@ -41,13 +41,8 @@ supplies both distance and time. The estimate includes the configured pickup
 allowance and the 10% driver commission. The route price and cost estimate are
 advisory. The customer and selected driver can agree on a different positive
 fare, and only the customer can lock it. The platform records a 10% commission
-on the agreed transportation fare. Intercity previews also need
-one effective return rule for the vehicle and the trip direction. The expected
-empty return distance and time are weighted by the probability of returning
-empty and the configured return-cost factor. Missing or overlapping matches
-leave the fare unavailable. Return probabilities are configured inputs.
-Confirmed return bookings and automatic demand analysis are pending. The
-migrations include no tariffs. Previewing does not lock the booking price or
+on the agreed transportation fare. Intercity previews do not automatically add
+an empty return charge. The migrations include no tariffs. Previewing does not lock the booking price or
 create a commission ledger entry.
 
 ## Direct sign-in in development

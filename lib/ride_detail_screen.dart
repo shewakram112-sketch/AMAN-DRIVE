@@ -292,6 +292,75 @@ class _RideDetailScreenState extends State<RideDetailScreen> {
     });
   }
 
+  Future<void> _help() async {
+    final key = GlobalKey<FormState>();
+    var text = '';
+    final send = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Trip support'),
+        scrollable: true,
+        content: Form(
+          key: key,
+          child: Column(
+            children: [
+              const Text(
+                'For non-emergencies only. Never share verification codes or ID numbers.',
+              ),
+              TextFormField(
+                minLines: 2,
+                maxLines: 5,
+                maxLength: 1000,
+                decoration: const InputDecoration(
+                  labelText: 'Describe the issue',
+                ),
+                onChanged: (v) => text = v.trim(),
+                validator: (_) =>
+                    text.length < 5 ? 'Enter at least 5 characters' : null,
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(c),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () {
+              if (key.currentState!.validate()) Navigator.pop(c, true);
+            },
+            child: const Text('Send'),
+          ),
+        ],
+      ),
+    );
+    if (mounted && send == true && !_saving) {
+      await _advance((id) => widget.api.requestHelp(id, text));
+    }
+  }
+
+  Widget _support(List<dynamic> messages) => ExpansionTile(
+    key: PageStorageKey('support-${widget.rideId}'),
+    leading: const Icon(Icons.support_agent),
+    title: const Text('Trip support'),
+    children: [
+      for (final m in messages)
+        ListTile(
+          title: Text(m['message'] as String),
+          subtitle: Text(
+            m['reply'] == null
+                ? 'Waiting for support'
+                : 'Support: ${m["reply"]}',
+          ),
+        ),
+      if (!messages.any((m) => m['reply'] == null))
+        OutlinedButton(
+          onPressed: _saving ? null : _help,
+          child: const Text('Ask for help'),
+        ),
+    ],
+  );
   Future<void> _advance(Future<void> Function(int) action) async {
     if (_saving) return;
     setState(() => _saving = true);
@@ -650,6 +719,8 @@ class _RideDetailScreenState extends State<RideDetailScreen> {
                         : () => _advance(widget.api.complete),
                     child: const Text('Complete ride'),
                   ),
+                if (ride['help'] case final List<dynamic> messages)
+                  _support(messages),
               ],
             );
           },

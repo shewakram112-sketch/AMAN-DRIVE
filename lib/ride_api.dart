@@ -346,6 +346,10 @@ class RideApi {
     await _send('/auth/account-deletion-request', body: const {});
   }
 
+  Future<void> requestHelp(int id, String message) async {
+    await _send('/rides/$id/help', body: {'message': message});
+  }
+
   Future<dynamic> _send(String path, {Map<String, Object?>? body}) async {
     final base = AuthApi.baseUrl.trim().replaceAll(RegExp(r'/+$'), '');
     if (base.isEmpty) throw Exception('Server address missing.');

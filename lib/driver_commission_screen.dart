@@ -84,6 +84,33 @@ class _DriverCommissionScreenState extends State<DriverCommissionScreen> {
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: [
+            if (_balance case final b? when !_failed && b['today_net'] is int)
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Earnings · Pakistan time',
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                      Text('Today · ${b["today_count"]} trips'),
+                      Text(
+                        _pkr(b['today_net'] as int),
+                        style: Theme.of(context).textTheme.headlineSmall,
+                      ),
+                      Text('Last 7 days: ${_pkr(b["week_net"] as int)}'),
+                      Text('This month: ${_pkr(b["month_net"] as int)}'),
+                      if (b['rating'] != null)
+                        Text('Average rating: ${b["rating"]} / 5'),
+                      const Text(
+                        'After commission, including approved waiting charges, before expenses.',
+                      ),
+                    ],
+                  ),
+                ),
+              ),
             if (_balance case final balance? when !_failed)
               Card(
                 child: ListTile(
