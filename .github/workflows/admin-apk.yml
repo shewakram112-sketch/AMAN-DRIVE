@@ -7,6 +7,10 @@ on:
       - '.github/workflows/admin-apk.yml'
   workflow_dispatch:
     inputs:
+      export_trial:
+        description: Existing public trial APK artifact ID to transfer in smaller parts (no build)
+        type: string
+        required: false
       staging_url:
         description: Optional HTTPS testing server with the matching backend
         type: string
@@ -17,6 +21,7 @@ permissions:
 
 jobs:
   admin:
+    if: inputs.export_trial == ''
     runs-on: ubuntu-latest
     timeout-minutes: 35
     env:
@@ -79,3 +84,43 @@ jobs:
           path: admin_app/build/app/outputs/flutter-apk/AMAN-DRIVE-ADMIN-arm64.apk
           if-no-files-found: error
           retention-days: 7
+  transfer:
+    if: github.event_name == 'workflow_dispatch' && inputs.export_trial != '' && github.ref == 'refs/heads/aman-drive-cloud-verified'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    timeout-minutes: 8
+    steps:
+      - name: Verify existing mobile test file and split for small transfers
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ID: ${{ inputs.export_trial }}
+        run: |
+          set -euo pipefail
+          [[ "$ID" =~ ^[0-9]+$ ]]
+          endpoint="repos/$GITHUB_REPOSITORY/actions/artifacts/$ID"
+          gh api "$endpoint" > meta.json
+          jq -e '(.name=="AMAN-DRIVE-ADMIN-arm64.apk" or .name=="AMAN-DRIVE-Customer-Driver-arm64.apk") and .workflow_run.head_branch=="aman-drive-cloud-verified" and .size_in_bytes<=94371840' meta.json
+          gh api "$endpoint/zip" > trial.apk
+          echo "$(jq -r .digest meta.json | cut -d: -f2)  trial.apk" | sha256sum -c -
+          unzip -tq trial.apk
+          unzip -p trial.apk AndroidManifest.xml >/dev/null
+          split -d -b 30M trial.apk part
+      - uses: actions/upload-artifact@v7
+        with:
+          archive: false
+          path: part00
+          retention-days: 1
+      - uses: actions/upload-artifact@v7
+        if: hashFiles('part01') != ''
+        with:
+          archive: false
+          path: part01
+          retention-days: 1
+      - uses: actions/upload-artifact@v7
+        if: hashFiles('part02') != ''
+        with:
+          archive: false
+          path: part02
+          retention-days: 1
