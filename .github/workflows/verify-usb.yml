@@ -1,0 +1,60 @@
+name: Verify paired USB trials
+on:
+  push:
+    branches: [aman-drive-cloud-verified]
+    paths: ['docs/usb-artifacts.json']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  verify:
+    strategy:
+      matrix:
+        app: [admin, drive]
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Verify USB package, matching source commit and artifact checksum
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APP: ${{ matrix.app }}
+        run: |
+          set -euo pipefail
+          id=$(jq -r --arg app "$APP" '.[$app].id' docs/usb-artifacts.json)
+          sha=$(jq -r .commit docs/usb-artifacts.json)
+          digest=$(jq -r --arg app "$APP" '.[$app].sha256' docs/usb-artifacts.json)
+          [[ "$id" =~ ^[0-9]+$ && "$digest" =~ ^[a-f0-9]{64}$ ]]
+          endpoint="repos/$GITHUB_REPOSITORY/actions/artifacts/$id"
+          gh api "$endpoint" > meta.json
+          jq -e --arg sha "$sha" '.workflow_run.head_branch=="aman-drive-cloud-verified" and .workflow_run.head_sha==$sha and .size_in_bytes<=94371840 and (.name=="AMAN-DRIVE-ADMIN-arm64.apk" or .name=="AMAN-DRIVE-Customer-Driver-arm64.apk")' meta.json
+          gh api "$endpoint/zip" > trial.apk
+          echo "$digest  trial.apk" | sha256sum -c -
+          tools=$(dirname "$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)")
+          "$tools/apksigner" verify trial.apk
+          "$tools/aapt" dump badging trial.apk > badging
+          package=com.example.aman_drive.usb
+          if [[ "$APP" == admin ]]; then package=com.amandrive.admin.usb; fi
+          grep -F "package: name='$package'" badging
+          grep '^application-debuggable' badging
+          split -d -b 30M trial.apk "$APP-part"
+      - uses: actions/upload-artifact@v7
+        with:
+          archive: false
+          path: ${{ matrix.app }}-part00
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@v7
+        with:
+          archive: false
+          path: ${{ matrix.app }}-part01
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@v7
+        with:
+          archive: false
+          path: ${{ matrix.app }}-part02
+          if-no-files-found: error
+          retention-days: 1
