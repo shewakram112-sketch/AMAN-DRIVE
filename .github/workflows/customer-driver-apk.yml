@@ -4,14 +4,31 @@ on:
     branches: [aman-drive-cloud-verified]
     paths: ['lib/**', 'android/**', 'pubspec.*', '.github/workflows/customer-driver-apk.yml']
   workflow_dispatch:
+    inputs:
+      staging_url:
+        description: Optional HTTPS testing server with the matching backend
+        type: string
+        required: false
 permissions:
   contents: read
 jobs:
   android:
     runs-on: ubuntu-latest
     timeout-minutes: 35
+    env:
+      STAGING_URL: ${{ inputs.staging_url }}
     steps:
       - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        if: env.STAGING_URL != ''
+        with:
+          python-version: '3.12'
+      - name: Check test server before building
+        if: env.STAGING_URL != ''
+        working-directory: .
+        run: |
+          pip install -r backend/requirements.txt
+          python tools/check_server.py "$STAGING_URL"
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -27,7 +44,11 @@ jobs:
           AMAN_SIDE_BY_SIDE: 'true'
         run: |
           set -o pipefail
-          flutter build apk --debug --target-platform android-arm64 --split-per-abi --no-pub 2>&1 | tee build.log || {
+          args=()
+          if [[ -n "$STAGING_URL" ]]; then
+            args+=("--dart-define=API_BASE_URL=${STAGING_URL%/}")
+          fi
+          flutter build apk --debug "${args[@]}" --target-platform android-arm64 --split-per-abi --no-pub 2>&1 | tee build.log || {
             grep -Ei 'error|failed|^>|^e:|exception|could not|problem' build.log | head -15 | sed 's/^/::error::/'
             exit 1
           }
