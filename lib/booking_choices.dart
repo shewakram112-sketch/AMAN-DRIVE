@@ -36,18 +36,43 @@ class VehicleChoices extends StatelessWidget {
                 width: width,
                 child: ChoiceChip(
                   selected: selected == vehicle.key,
+                  showCheckmark: false,
+                  backgroundColor: Colors.white,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  side: BorderSide(
+                    color: selected == vehicle.key
+                        ? colors.primary
+                        : const Color(0xffd9e8e0),
+                    width: selected == vehicle.key ? 2 : 1,
+                  ),
                   selectedColor: colors.secondaryContainer,
                   onSelected: onSelected == null
                       ? null
                       : (_) => onSelected!(vehicle.key),
                   label: Column(
                     children: [
-                      Image.asset(
-                        'assets/vehicles/${vehicle.key}.jpg',
-                        height: 70,
-                        width: double.infinity,
-                        fit: BoxFit.contain,
-                        excludeFromSemantics: true,
+                      Stack(
+                        alignment: Alignment.topRight,
+                        children: [
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(10),
+                            child: Image.asset(
+                              'assets/vehicles/${vehicle.key}.jpg',
+                              height: 70,
+                              width: double.infinity,
+                              fit: BoxFit.contain,
+                              excludeFromSemantics: true,
+                            ),
+                          ),
+                          if (selected == vehicle.key)
+                            Icon(
+                              Icons.check_circle,
+                              color: colors.primary,
+                              size: 19,
+                            ),
+                        ],
                       ),
                       Text(vehicle.value, textAlign: TextAlign.center),
                     ],

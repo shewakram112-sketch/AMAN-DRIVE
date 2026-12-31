@@ -7,6 +7,8 @@ import 'pickup_map.dart';
 
 import 'package:flutter/material.dart';
 
+import 'ride_feedback.dart';
+
 import 'address_lookup.dart';
 import 'ride_api.dart';
 
@@ -70,6 +72,12 @@ class _RideDetailScreenState extends State<RideDetailScreen> {
   }
 
   bool _locationStale = false;
+
+  String _locationTime(Object? value) {
+    final instant = DateTime.tryParse(value?.toString() ?? '')?.toLocal();
+    if (instant == null) return 'Time unavailable';
+    return 'Updated ${TimeOfDay.fromDateTime(instant).format(context)}';
+  }
 
   Future<void> _act(String action, {int? amount, int? stars}) async {
     if (action == 'cash' || action == 'cancel') {
@@ -162,9 +170,10 @@ class _RideDetailScreenState extends State<RideDetailScreen> {
           const Text('Waiting for a recent driver location')
         else ...[
           ListTile(
+            leading: const Icon(Icons.my_location, color: Color(0xff087f5b)),
             title: const Text('Driver location'),
             subtitle: Text(
-              '${point.latitude.toStringAsFixed(5)}, ${point.longitude.toStringAsFixed(5)} · ${gps?["updated"]}',
+              '${point.latitude.toStringAsFixed(5)}, ${point.longitude.toStringAsFixed(5)} · ${_locationTime(gps?["updated"])}',
             ),
           ),
           if (PickupMap.available)
@@ -662,11 +671,16 @@ class _RideDetailScreenState extends State<RideDetailScreen> {
           builder: (context, snapshot) {
             if (!snapshot.hasData &&
                 snapshot.connectionState != ConnectionState.done) {
-              return const Center(child: CircularProgressIndicator());
+              return const Center(
+                child: RideFeedback('Loading trip…', loading: true),
+              );
             }
             if (snapshot.hasError) {
               return Center(
-                child: Text('Could not load ride. ${snapshot.error}'),
+                child: RideFeedback(
+                  'Could not load this trip.',
+                  retry: _refresh,
+                ),
               );
             }
             final details = snapshot.requireData;
@@ -678,6 +692,10 @@ class _RideDetailScreenState extends State<RideDetailScreen> {
               padding: const EdgeInsets.all(24),
               children: [
                 ListTile(
+                  leading: const Icon(
+                    Icons.trip_origin,
+                    color: Color(0xff087f5b),
+                  ),
                   title: const Text('Pickup'),
                   subtitle: Text(ride['pickup'] as String),
                 ),
@@ -690,10 +708,18 @@ class _RideDetailScreenState extends State<RideDetailScreen> {
                     ),
                   ),
                 ListTile(
+                  leading: const Icon(
+                    Icons.location_on_outlined,
+                    color: Color(0xff087f5b),
+                  ),
                   title: const Text('Drop-off'),
                   subtitle: Text(ride['dropoff'] as String),
                 ),
                 ListTile(
+                  leading: const Icon(
+                    Icons.route_outlined,
+                    color: Color(0xff087f5b),
+                  ),
                   title: const Text('Status'),
                   subtitle: Text(status.replaceAll('_', ' ')),
                 ),

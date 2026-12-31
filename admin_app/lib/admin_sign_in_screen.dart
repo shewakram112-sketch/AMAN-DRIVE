@@ -267,6 +267,47 @@ class _AdminDashboardState extends State<_AdminDashboard> {
             child: ListView(
               padding: const EdgeInsets.all(16),
               children: [
+                Container(
+                  padding: const EdgeInsets.all(18),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(18),
+                    gradient: const LinearGradient(
+                      colors: [Color(0xff063d34), Color(0xff087f5b)],
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(
+                        Icons.verified_user_outlined,
+                        color: Color(0xffb1f2cf),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text(
+                              'AMAN DRIVE',
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: 1.5,
+                              ),
+                            ),
+                            Text(
+                              [
+                                if (widget.canManagePricing) 'Fares & earnings',
+                                if (widget.canReviewDrivers) 'Account review',
+                              ].join(' · '),
+                              style: const TextStyle(color: Color(0xffcef7e3)),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
                 if (widget.canManagePricing)
                   ListTile(
                     title: const Text('Manage fares'),

@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 
+import 'ride_feedback.dart';
+
 import 'account_menu.dart';
 import 'customer_profile.dart';
 import 'sessions.dart';
@@ -612,7 +614,22 @@ class _RideScreenState extends State<RideScreen> with WidgetsBindingObserver {
           if (widget.driver)
             TextButton.icon(
               onPressed: _updating ? null : _toggleOnline,
-              icon: Icon(_online ? Icons.wifi : Icons.wifi_off, size: 16),
+              style: TextButton.styleFrom(
+                backgroundColor: _online
+                    ? const Color(0xffd0f5e3)
+                    : const Color(0xffedf1f0),
+                foregroundColor: _online
+                    ? const Color(0xff07583f)
+                    : const Color(0xff495852),
+              ),
+              icon: AnimatedSwitcher(
+                duration: const Duration(milliseconds: 200),
+                child: Icon(
+                  _online ? Icons.wifi : Icons.wifi_off,
+                  key: ValueKey(_online),
+                  size: 16,
+                ),
+              ),
               label: Text(_online ? 'Online' : 'Offline'),
             ),
           if (_tab < 2)
@@ -818,9 +835,47 @@ class _RideScreenState extends State<RideScreen> with WidgetsBindingObserver {
                     const SizedBox(height: 24),
                   ],
                   if (_assignedRides case final assignedRides?) ...[
-                    Text(
-                      'My assigned rides',
-                      style: Theme.of(context).textTheme.titleLarge,
+                    AnimatedContainer(
+                      duration: const Duration(milliseconds: 240),
+                      padding: const EdgeInsets.all(16),
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          colors: _online
+                              ? const [Color(0xff063d34), Color(0xff087f5b)]
+                              : const [Color(0xff153e38), Color(0xff315951)],
+                        ),
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(
+                            Icons.local_taxi_outlined,
+                            color: Color(0xffb1f2cf),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'My assigned rides',
+                                  style: Theme.of(context).textTheme.titleLarge
+                                      ?.copyWith(color: Colors.white),
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  _online
+                                      ? 'Receiving ride requests'
+                                      : 'Go online to receive requests',
+                                  style: const TextStyle(
+                                    color: Color(0xffd4f6e7),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                     Align(
                       alignment: AlignmentDirectional.centerStart,
@@ -926,16 +981,19 @@ class _RideScreenState extends State<RideScreen> with WidgetsBindingObserver {
       future: future,
       builder: (context, snapshot) {
         if (snapshot.connectionState != ConnectionState.done) {
-          return const Center(child: CircularProgressIndicator());
+          return const RideFeedback('Loading rides…', loading: true);
         }
         if (snapshot.hasError) {
-          return Text('Could not load rides. ${snapshot.error}');
+          return RideFeedback(
+            'Could not refresh rides. Check your connection.',
+            retry: _reload,
+          );
         }
         final rides = snapshot.requireData;
         if (rides.isEmpty) {
           return emptyMessage.isEmpty
               ? const SizedBox.shrink()
-              : Text(emptyMessage);
+              : RideFeedback(emptyMessage);
         }
         bool past(Map<String, dynamic> ride) =>
             const {'completed', 'cancelled'}.contains(ride['status']) ||
@@ -1055,7 +1113,13 @@ class _RideScreenState extends State<RideScreen> with WidgetsBindingObserver {
             ),
           ],
         ),
-        onTap: widget.driver ? null : () => _openRide(ride['id'] as int),
+        onTap: _saving
+            ? null
+            : ride['negotiated'] == true && ride['status'] == 'requested'
+            ? () => _openOffers(ride['id'] as int)
+            : canAccept
+            ? null
+            : () => _openRide(ride['id'] as int),
         trailing: ride['negotiated'] == true && ride['status'] == 'requested'
             ? TextButton(
                 onPressed: _saving

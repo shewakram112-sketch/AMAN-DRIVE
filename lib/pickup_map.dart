@@ -47,52 +47,55 @@ class PickupMap extends StatelessWidget {
         SizedBox(
           width: 320,
           height: 200,
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              FlutterMap(
-                options: MapOptions(
-                  initialCenter: center,
-                  initialZoom: 16,
-                  minZoom: 3,
-                  maxZoom: 19,
-                  interactionOptions: InteractionOptions(
-                    flags: tracking
-                        ? InteractiveFlag.none
-                        : InteractiveFlag.drag |
-                              InteractiveFlag.pinchZoom |
-                              InteractiveFlag.doubleTapZoom,
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(18),
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                FlutterMap(
+                  options: MapOptions(
+                    initialCenter: center,
+                    initialZoom: 16,
+                    minZoom: 3,
+                    maxZoom: 19,
+                    interactionOptions: InteractionOptions(
+                      flags: tracking
+                          ? InteractiveFlag.none
+                          : InteractiveFlag.drag |
+                                InteractiveFlag.pinchZoom |
+                                InteractiveFlag.doubleTapZoom,
+                    ),
+                    onPositionChanged: (camera, hasGesture) {
+                      if (hasGesture) onMoved(camera.center);
+                    },
                   ),
-                  onPositionChanged: (camera, hasGesture) {
-                    if (hasGesture) onMoved(camera.center);
-                  },
+                  children: [
+                    TileLayer(
+                      urlTemplate: _tiles,
+                      userAgentPackageName: const String.fromEnvironment(
+                        'AMAN_APPLICATION_ID',
+                        defaultValue: 'com.example.aman_drive.trial',
+                      ),
+                    ),
+                    SimpleAttributionWidget(source: Text(_attribution)),
+                  ],
                 ),
-                children: [
-                  TileLayer(
-                    urlTemplate: _tiles,
-                    userAgentPackageName: const String.fromEnvironment(
-                      'AMAN_APPLICATION_ID',
-                      defaultValue: 'com.example.aman_drive.trial',
+                IgnorePointer(
+                  child: Center(
+                    child: CircleAvatar(
+                      backgroundColor: Colors.white,
+                      foregroundColor: const Color(0xff006b50),
+                      child: Icon(
+                        tracking ? Icons.directions_car : Icons.location_on,
+                        semanticLabel: tracking
+                            ? 'Driver location'
+                            : 'Pickup pin',
+                      ),
                     ),
                   ),
-                  SimpleAttributionWidget(source: Text(_attribution)),
-                ],
-              ),
-              IgnorePointer(
-                child: Center(
-                  child: CircleAvatar(
-                    backgroundColor: Colors.white,
-                    foregroundColor: const Color(0xff006b50),
-                    child: Icon(
-                      tracking ? Icons.directions_car : Icons.location_on,
-                      semanticLabel: tracking
-                          ? 'Driver location'
-                          : 'Pickup pin',
-                    ),
-                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ],

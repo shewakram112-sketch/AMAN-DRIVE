@@ -1,6 +1,9 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+
+import 'ride_feedback.dart';
+
 import 'package:geolocator/geolocator.dart';
 
 import 'ride_api.dart';
@@ -341,8 +344,8 @@ class _FareOffersScreenState extends State<FareOffersScreen> {
     if (result == null) {
       return Center(
         child: _loadError == null
-            ? const CircularProgressIndicator()
-            : Text('Could not load offers. $_loadError'),
+            ? const RideFeedback('Loading offers…', loading: true)
+            : RideFeedback('Could not load offers.', retry: _refresh),
       );
     }
     final outcome = result['quote_outcome'];

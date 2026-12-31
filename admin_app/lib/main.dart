@@ -16,6 +16,36 @@ class AmanDriveAdminApp extends StatelessWidget {
     debugShowCheckedModeBanner: false,
     theme: ThemeData(
       colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF087F5B)),
+      navigationBarTheme: const NavigationBarThemeData(
+        backgroundColor: Colors.white,
+        indicatorColor: Color(0xffc8f3df),
+        elevation: 0,
+      ),
+      dividerTheme: const DividerThemeData(
+        color: Color(0xffdbeae3),
+        thickness: 1,
+      ),
+      outlinedButtonTheme: OutlinedButtonThemeData(
+        style: OutlinedButton.styleFrom(
+          minimumSize: const Size(60, 46),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+          ),
+        ),
+      ),
+      textTheme: const TextTheme(
+        titleLarge: TextStyle(
+          fontSize: 21,
+          fontWeight: FontWeight.w700,
+          color: Color(0xff103f34),
+        ),
+        titleMedium: TextStyle(
+          fontSize: 16,
+          fontWeight: FontWeight.w600,
+          color: Color(0xff123c33),
+        ),
+        labelLarge: TextStyle(fontWeight: FontWeight.w600, letterSpacing: 0.1),
+      ),
       cardTheme: CardThemeData(
         color: Colors.white,
         elevation: 0,
@@ -41,6 +71,14 @@ class AmanDriveAdminApp extends StatelessWidget {
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
         fillColor: Colors.white,
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: const BorderSide(color: Color(0xffa5bfb3)),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: const BorderSide(color: Color(0xff087f5b), width: 2),
+        ),
         border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
       ),
       filledButtonTheme: FilledButtonThemeData(
