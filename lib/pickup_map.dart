@@ -1,3 +1,6 @@
+import 'dart:io' show Platform;
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
@@ -10,8 +13,14 @@ class PickupMap extends StatelessWidget {
     this.tracking = false,
   });
 
-  static const _tiles = String.fromEnvironment('MAP_TILE_URL');
-  static const _attribution = String.fromEnvironment('MAP_TILE_ATTRIBUTION');
+  static const _configured = String.fromEnvironment('MAP_TILE_URL');
+  static bool get _trial =>
+      kDebugMode && !kIsWeb && Platform.isAndroid && _configured.isEmpty;
+  static String get _tiles =>
+      _trial ? 'https://tile.openstreetmap.org/{z}/{x}/{y}.png' : _configured;
+  static String get _attribution => _trial
+      ? '© OpenStreetMap contributors'
+      : const String.fromEnvironment('MAP_TILE_ATTRIBUTION');
 
   static bool get available {
     final uri = Uri.tryParse(_tiles);
@@ -61,16 +70,24 @@ class PickupMap extends StatelessWidget {
                 children: [
                   TileLayer(
                     urlTemplate: _tiles,
-                    userAgentPackageName: 'com.amandrive.app',
+                    userAgentPackageName: const String.fromEnvironment(
+                      'AMAN_APPLICATION_ID',
+                      defaultValue: 'com.example.aman_drive.trial',
+                    ),
                   ),
-                  const SimpleAttributionWidget(source: Text(_attribution)),
+                  SimpleAttributionWidget(source: Text(_attribution)),
                 ],
               ),
               IgnorePointer(
                 child: Center(
                   child: CircleAvatar(
+                    backgroundColor: Colors.white,
+                    foregroundColor: const Color(0xff006b50),
                     child: Icon(
                       tracking ? Icons.directions_car : Icons.location_on,
+                      semanticLabel: tracking
+                          ? 'Driver location'
+                          : 'Pickup pin',
                     ),
                   ),
                 ),
