@@ -16,6 +16,7 @@ done
 tools=$ANDROID_BUILD_TOOLS
 for bin in apksigner zipalign aapt; do test -x "$tools/$bin"; done
 command -v jarsigner >/dev/null
+command -v unzip >/dev/null
 app=${APP_FLUTTER:-flutter}
 admin=${ADMIN_FLUTTER:-flutter}
 "$app" pub get --enforce-lockfile
@@ -26,11 +27,13 @@ out="$PWD/build/distribution-$BUILD_NUMBER"
 mkdir -p build
 mkdir "$out"
 args=(--release --no-pub "--build-number=$BUILD_NUMBER" "--dart-define=API_BASE_URL=$API_BASE_URL")
-maps=("--dart-define=MAP_TILE_URL=$MAP_TILE_URL" "--dart-define=MAP_TILE_ATTRIBUTION=$MAP_TILE_ATTRIBUTION")
+maps=("--dart-define=AMAN_APPLICATION_ID=$AMAN_APPLICATION_ID" "--dart-define=MAP_TILE_URL=$MAP_TILE_URL" "--dart-define=MAP_TILE_ATTRIBUTION=$MAP_TILE_ATTRIBUTION")
 "$app" build apk "${args[@]}" "${maps[@]}"
 "$app" build appbundle "${args[@]}" "${maps[@]}"
 cp build/app/outputs/flutter-apk/app-release.apk "$out/AMAN-DRIVE.apk"
 cp build/app/outputs/bundle/release/app-release.aab "$out/AMAN-DRIVE.aab"
+unzip -tq "$out/AMAN-DRIVE.apk"
+unzip -tq "$out/AMAN-DRIVE.aab"
 "$tools/apksigner" verify --print-certs "$out/AMAN-DRIVE.apk"
 "$tools/zipalign" -c -P 16 4 "$out/AMAN-DRIVE.apk"
 "$tools/aapt" dump badging "$out/AMAN-DRIVE.apk" >"$out/badging.txt"
