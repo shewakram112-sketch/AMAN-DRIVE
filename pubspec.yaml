@@ -33,6 +33,6 @@ flutter:
 flutter_launcher_icons:
   android: true
   ios: false
-  image_path: "assets/images/aman_drive_launcher.png"
+  image_path: "assets/images/aman_drive_logo.png"
   adaptive_icon_background: "#000000"
-  adaptive_icon_foreground: "assets/images/aman_drive_launcher.png"
+  adaptive_icon_foreground: "assets/images/aman_drive_logo.png"

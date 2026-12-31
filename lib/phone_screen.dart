@@ -1,3 +1,4 @@
+import 'privacy.dart';
 import 'otp_screen.dart';
 import 'auth_api.dart';
 import 'ride_api.dart';
@@ -18,6 +19,7 @@ class _PhoneScreenState extends State<PhoneScreen> {
 
   final _testKey = TextEditingController();
   bool _testBusy = false;
+  bool _sending = false;
 
   Future<void> _testSignIn() async {
     if (_testBusy || _testKey.text.isEmpty) return;
@@ -34,9 +36,8 @@ class _PhoneScreenState extends State<PhoneScreen> {
       );
     } catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(error.toString())),
-      );
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(error.toString())));
     } finally {
       if (mounted) setState(() => _testBusy = false);
     }
@@ -131,41 +132,62 @@ class _PhoneScreenState extends State<PhoneScreen> {
                     ),
                     const SizedBox(height: 24),
                     FilledButton(
-                      onPressed: () async {
-                        if (!formKey.currentState!.validate()) return;
-                        try {
-                          final requestedPhone = phoneController.text.trim();
-                          final result = await AuthApi.requestOtp(
-                            requestedPhone,
-                          );
-                          if (!context.mounted) return;
-                          final resendAfter = result['resend_after'];
-                          final message = result['sms_sent'] == true
-                              ? 'OTP SMS sent.'
-                              : 'Development code generated. No SMS sent.';
-                          ScaffoldMessenger.of(context)
-                              .showSnackBar(SnackBar(content: Text(message)));
-                          await Navigator.of(context).push<void>(
-                            MaterialPageRoute<void>(
-                              builder: (_) => OtpScreen(
-                                phone: requestedPhone,
-                                role: widget.role.toLowerCase(),
-                                resendAfterSeconds: resendAfter is int
-                                    ? resendAfter
-                                    : 60,
-                              ),
-                            ),
-                          );
-                        } catch (error) {
-                          if (!context.mounted) return;
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: Text('OTP request failed: $error'),
-                            ),
-                          );
-                        }
-                      },
-                      child: const Text('Check number'),
+                      onPressed: _sending
+                          ? null
+                          : () async {
+                              if (!formKey.currentState!.validate()) return;
+                              setState(() => _sending = true);
+                              try {
+                                final requestedPhone = phoneController.text
+                                    .trim();
+                                final result = await AuthApi.requestOtp(
+                                  requestedPhone,
+                                );
+                                if (!context.mounted) return;
+                                final resendAfter = result['resend_after'];
+                                final message = result['sms_sent'] == true
+                                    ? 'OTP SMS sent.'
+                                    : 'Development code generated. No SMS sent.';
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(content: Text(message)),
+                                );
+                                await Navigator.of(context).push<void>(
+                                  MaterialPageRoute<void>(
+                                    builder: (_) => OtpScreen(
+                                      phone: requestedPhone,
+                                      role: widget.role.toLowerCase(),
+                                      resendAfterSeconds: resendAfter is int
+                                          ? resendAfter
+                                          : 60,
+                                    ),
+                                  ),
+                                );
+                              } catch (error) {
+                                if (!context.mounted) return;
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: Text('OTP request failed: $error'),
+                                  ),
+                                );
+                              } finally {
+                                if (mounted) setState(() => _sending = false);
+                              }
+                            },
+                      child: _sending
+                          ? const SizedBox.square(
+                              dimension: 20,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Text('Check number'),
+                    ),
+                    TextButton(
+                      onPressed: () => Navigator.push(
+                        context,
+                        MaterialPageRoute<void>(
+                          builder: (_) => const PrivacyNotice(),
+                        ),
+                      ),
+                      child: const Text('Privacy and location'),
                     ),
                   ],
                 ),

@@ -10,6 +10,30 @@ class AdminDriverApi {
   final String token;
   final http.Client? client;
 
+  Future<Map<String, dynamic>> records(
+    String scope,
+    String query,
+    int? before,
+  ) async {
+    final params = Uri(
+      queryParameters: {'q': query, if (before != null) 'before': '$before'},
+    ).query;
+    final result = await _send('/admin/operations/$scope?$params');
+    return jsonDecode(utf8.decode(result.bodyBytes)) as Map<String, dynamic>;
+  }
+
+  Future<void> changeAccess(
+    String scope,
+    int id,
+    bool blocked,
+    String reason,
+  ) async {
+    await _send(
+      '/admin/operations/$scope/$id',
+      body: {'blocked': blocked, 'reason': reason},
+    );
+  }
+
   Future<List<Map<String, dynamic>>> listPending() async {
     final response = await _send('/admin/drivers/applications');
     return (jsonDecode(response.body) as List).cast<Map<String, dynamic>>();

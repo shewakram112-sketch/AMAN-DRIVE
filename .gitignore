@@ -47,3 +47,11 @@ app.*.map.json
 # Widget Preview related
 .widget_preview/
 /backend/.env
+
+# Android signing material and private release configuration
+*.keystore
+*.jks
+*.p12
+*.pfx
+**/key.properties
+*.private.env

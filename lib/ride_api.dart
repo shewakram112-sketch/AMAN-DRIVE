@@ -82,6 +82,18 @@ class RideApi {
     );
   }
 
+  Future<void> tripAction(
+    int id,
+    String action, {
+    int? amount,
+    int? stars,
+  }) async {
+    await _send(
+      '/rides/$id/action',
+      body: {'action': action, 'amount': ?amount, 'stars': ?stars},
+    );
+  }
+
   Future<Map<String, dynamic>> getRide(int id) async {
     return await _send('/rides/$id') as Map<String, dynamic>;
   }

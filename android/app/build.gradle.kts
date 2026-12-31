@@ -16,7 +16,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.example.aman_drive"
+        applicationId = providers.environmentVariable("AMAN_APPLICATION_ID").orElse("com.example.aman_drive").get()
         minSdk = flutter.minSdkVersion
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode

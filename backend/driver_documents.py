@@ -14,20 +14,6 @@ MAX_SIZE = min(RULES["max_file_bytes"], 5242880)
 
 
 
-import hashlib
-import json
-import uuid
-from pathlib import Path
-from fastapi import APIRouter, Depends, HTTPException, Request
-from auth import connect_db, current_user
-
-router = APIRouter(prefix="/driver", tags=["Driver documents"])
-RULES = json.loads(
-    Path(__file__).with_name("driver_document_rules.json").read_text()
-)
-TYPES = set(RULES["required_uploads"]) | set(RULES["conditional_uploads"])
-MAX_SIZE = min(RULES["max_file_bytes"], 5242880)
-
 def driver_id(user):
     if "driver" not in user.get("roles", []):
         raise HTTPException(403, "Driver account required")
@@ -275,7 +261,7 @@ def submit_application(
 ):
     uid = driver_id(user)
     validate_submission(body)
-    details = json.loads(body.json())
+    details = body.model_dump(mode="json")
     details["city"] = body.city.strip()
     needed = required_documents(details)
     with connect_db() as conn:

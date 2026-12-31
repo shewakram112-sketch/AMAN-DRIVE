@@ -1,4 +1,5 @@
 """Run from backend with unittest discovery and PostgreSQL tools on PATH."""
+import os
 import secrets
 import subprocess
 import tempfile
@@ -17,18 +18,23 @@ import auth
 class AdminLoginTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        temp = tempfile.TemporaryDirectory()
-        cls.addClassCleanup(temp.cleanup)
-        data = temp.name
-        subprocess.run(["initdb", "-D", data, "-U", "tester", "-A", "trust",
-                        "--locale=C", "-E", "UTF8"], check=True, stdout=subprocess.DEVNULL)
-        ctl = ["pg_ctl", "-D", data, "-w"]
-        subprocess.run(ctl + ["-l", data + "/server.log", "-o",
-                              f"-k {data} -h ''", "start"], check=True)
-        cls.addClassCleanup(subprocess.run, ctl + ["stop"], check=True)
+        if os.environ.get("AMAN_TEST_ADMIN_DB") == "isolated":
+            def connect():
+                return psycopg.connect(host="127.0.0.1", dbname="admin_test", user="postgres",
+                                       port=55432, password=os.environ["POSTGRES_PASSWORD"])
+        else:
+            temp = tempfile.TemporaryDirectory()
+            cls.addClassCleanup(temp.cleanup)
+            data = temp.name
+            subprocess.run(["initdb", "-D", data, "-U", "tester", "-A", "trust",
+                            "--locale=C", "-E", "UTF8"], check=True, stdout=subprocess.DEVNULL)
+            ctl = ["pg_ctl", "-D", data, "-w"]
+            subprocess.run(ctl + ["-l", data + "/server.log", "-o",
+                                  f"-k {data} -h ''", "start"], check=True)
+            cls.addClassCleanup(subprocess.run, ctl + ["stop"], check=True)
 
-        def connect():
-            return psycopg.connect(host=data, dbname="postgres", user="tester", port=5432)
+            def connect():
+                return psycopg.connect(host=data, dbname="postgres", user="tester", port=5432)
 
         for module in (admin_auth, auth):
             cls.enterClassContext(patch.object(module, "connect_db", connect))

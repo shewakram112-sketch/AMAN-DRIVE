@@ -179,6 +179,26 @@ class _RideScreenState extends State<RideScreen> with WidgetsBindingObserver {
     setState(() => _updating = true);
     try {
       if (start && DriverBackground.enabled) {
+        final consent = await showDialog<bool>(
+          context: context,
+          builder: (c) => AlertDialog(
+            title: const Text('Share location while online?'),
+            content: const Text(
+              'AMAN DRIVE sends your precise location to match rides and show your assigned customer where you are. Updates continue in the background and when the screen is locked. Go offline to stop location sharing and ride alerts.',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(c, false),
+                child: const Text('Stay offline'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(c, true),
+                child: const Text('Go online'),
+              ),
+            ],
+          ),
+        );
+        if (consent != true || !mounted) return;
         await DriverBackground.permission();
       }
       if (!mounted) return;
@@ -924,10 +944,10 @@ class _RideScreenState extends State<RideScreen> with WidgetsBindingObserver {
               'expired',
               'rejected',
             }.contains(ride['fare_state']);
-        final active = widget.driver
-            ? rides
-            : rides.where((r) => !past(r)).toList();
-        final history = widget.driver || _tab == 0
+        final active = rides.where((r) => !past(r)).toList();
+        final history = widget.driver
+            ? rides.where(past).toList()
+            : _tab == 0
             ? <Map<String, dynamic>>[]
             : rides.where(past).toList();
         return Column(
@@ -940,10 +960,10 @@ class _RideScreenState extends State<RideScreen> with WidgetsBindingObserver {
               ),
             if (_tab == 1 && active.isEmpty) const Text('No active trips.'),
             for (final ride in active) _rideCard(ride, canAccept),
-            if (_tab == 1) ...[
+            if (_tab == 1 || (widget.driver && history.isNotEmpty)) ...[
               const SizedBox(height: 20),
               Text(
-                'Booking history',
+                widget.driver ? 'Ride history' : 'Booking history',
                 style: Theme.of(context).textTheme.titleLarge,
               ),
               if (history.isEmpty) const Text('No previous bookings.'),
@@ -1022,7 +1042,7 @@ class _RideScreenState extends State<RideScreen> with WidgetsBindingObserver {
         subtitle: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            if (date != null && !widget.driver)
+            if (date != null && (!widget.driver || !canAccept))
               Text(
                 '#${ride['id']} · ${MaterialLocalizations.of(context).formatMediumDate(date)} · ${TimeOfDay.fromDateTime(date).format(context)}',
               ),
@@ -1036,7 +1056,7 @@ class _RideScreenState extends State<RideScreen> with WidgetsBindingObserver {
           ],
         ),
         onTap: widget.driver ? null : () => _openRide(ride['id'] as int),
-        trailing: ride['negotiated'] == true
+        trailing: ride['negotiated'] == true && ride['status'] == 'requested'
             ? TextButton(
                 onPressed: _saving
                     ? null

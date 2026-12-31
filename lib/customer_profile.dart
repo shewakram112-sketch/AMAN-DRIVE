@@ -1,3 +1,4 @@
+import 'privacy.dart';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -423,6 +424,7 @@ class _CustomerProfileState extends State<CustomerProfile> {
                   ),
                 ),
         ),
+        ListTile(leading:const Icon(Icons.privacy_tip_outlined),title:const Text('Privacy and location'),onTap:()=>Navigator.push(context,MaterialPageRoute<void>(builder:(_)=>const PrivacyNotice()))),
         const Divider(height: 40),
         ListTile(
           leading: const Icon(Icons.switch_account_outlined),

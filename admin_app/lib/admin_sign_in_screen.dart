@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 import 'admin_account_deletion_screen.dart';
 import 'admin_applications_screen.dart';
 import 'admin_driver_api.dart';
+import 'records_screen.dart';
 import 'admin_driver_report_screen.dart';
 import 'admin_pricing_screen.dart';
 import 'api_config.dart';
@@ -39,9 +40,8 @@ class _AdminSignInScreenState extends State<AdminSignInScreen> {
   Future<void> _checkServer() async {
     try {
       final get = widget.client?.get ?? http.get;
-      final response = await get(
-        adminApiUri('/health'),
-      ).timeout(const Duration(seconds: 80));
+      final response = await get(adminApiUri('/health'))
+          .timeout(const Duration(seconds: 80));
       if (!mounted) return;
       if (response.statusCode == 200 &&
           jsonDecode(response.body)['status'] == 'ok') {
@@ -79,9 +79,7 @@ class _AdminSignInScreenState extends State<AdminSignInScreen> {
       ).timeout(const Duration(seconds: 50));
       if (!mounted) return;
       if (response.statusCode == 401) {
-        throw Exception(
-          'Check your email and password, or try again later.',
-        );
+        throw Exception('Check your email and password, or try again later.');
       }
       if (response.statusCode != 200) {
         throw Exception('Admin login is unavailable. Try again later.');
@@ -314,6 +312,29 @@ class _AdminDashboardState extends State<_AdminDashboard> {
                             ),
                           ),
                   ),
+                if (widget.canReviewDrivers && widget.canManagePricing)
+                  for (final item in const [
+                    ('customer', 'Customers', Icons.people_outline),
+                    ('driver', 'Drivers', Icons.badge_outlined),
+                    ('vehicle', 'Vehicles', Icons.directions_car_outlined),
+                    ('ride', 'Ride records', Icons.route_outlined),
+                  ])
+                    ListTile(
+                      leading: Icon(item.$3),
+                      title: Text(item.$2),
+                      onTap: _leaving
+                          ? null
+                          : () => _open(
+                              RecordsScreen(
+                                api: AdminDriverApi(
+                                  widget.token,
+                                  client: widget.client,
+                                ),
+                                scope: item.$1,
+                                title: item.$2,
+                              ),
+                            ),
+                    ),
               ],
             ),
           ),

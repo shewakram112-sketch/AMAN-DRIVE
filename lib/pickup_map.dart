@@ -3,7 +3,12 @@ import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 
 class PickupMap extends StatelessWidget {
-  const PickupMap({super.key, required this.center, required this.onMoved});
+  const PickupMap({
+    super.key,
+    required this.center,
+    required this.onMoved,
+    this.tracking = false,
+  });
 
   static const _tiles = String.fromEnvironment('MAP_TILE_URL');
   static const _attribution = String.fromEnvironment('MAP_TILE_ATTRIBUTION');
@@ -19,6 +24,7 @@ class PickupMap extends StatelessWidget {
         _attribution.trim().isNotEmpty;
   }
 
+  final bool tracking;
   final LatLng center;
   final ValueChanged<LatLng> onMoved;
 
@@ -27,7 +33,7 @@ class PickupMap extends StatelessWidget {
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        const Text('Move the map to place the pin.'),
+        if (!tracking) const Text('Move the map to place the pin.'),
         const SizedBox(height: 8),
         SizedBox(
           width: 320,
@@ -41,11 +47,12 @@ class PickupMap extends StatelessWidget {
                   initialZoom: 16,
                   minZoom: 3,
                   maxZoom: 19,
-                  interactionOptions: const InteractionOptions(
-                    flags:
-                        InteractiveFlag.drag |
-                        InteractiveFlag.pinchZoom |
-                        InteractiveFlag.doubleTapZoom,
+                  interactionOptions: InteractionOptions(
+                    flags: tracking
+                        ? InteractiveFlag.none
+                        : InteractiveFlag.drag |
+                              InteractiveFlag.pinchZoom |
+                              InteractiveFlag.doubleTapZoom,
                   ),
                   onPositionChanged: (camera, hasGesture) {
                     if (hasGesture) onMoved(camera.center);
@@ -59,9 +66,13 @@ class PickupMap extends StatelessWidget {
                   const SimpleAttributionWidget(source: Text(_attribution)),
                 ],
               ),
-              const IgnorePointer(
+              IgnorePointer(
                 child: Center(
-                  child: CircleAvatar(child: Icon(Icons.location_on)),
+                  child: CircleAvatar(
+                    child: Icon(
+                      tracking ? Icons.directions_car : Icons.location_on,
+                    ),
+                  ),
                 ),
               ),
             ],

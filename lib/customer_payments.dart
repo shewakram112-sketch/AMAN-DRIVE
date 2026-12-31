@@ -42,7 +42,7 @@ class _CustomerPaymentsState extends State<CustomerPayments> {
                 return const Padding(
                   padding: EdgeInsets.all(16),
                   child: Text(
-                    'Completed trip charges include approved waiting fees. Payment receipt is not tracked.',
+                    'Completed trip charges include approved waiting fees. Cash status is recorded by your driver.',
                   ),
                 );
               }
@@ -50,7 +50,11 @@ class _CustomerPaymentsState extends State<CustomerPayments> {
               final id = ride['id'] as int;
               return ListTile(
                 title: Text('${ride["pickup"]} → ${ride["dropoff"]}'),
-                subtitle: Text('Trip #$id'),
+                subtitle: Text(
+                  ride['cash_received_at'] == null
+                      ? 'Trip #$id · Cash unconfirmed'
+                      : 'Trip #$id · Cash received',
+                ),
                 trailing: FutureBuilder<Map<String, dynamic>>(
                   future: _charges.putIfAbsent(
                     id,

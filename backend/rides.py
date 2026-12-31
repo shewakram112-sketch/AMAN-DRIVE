@@ -137,7 +137,7 @@ def list_own_rides(user=Depends(current_user)):
             cur.execute(
                 "SELECT " + COLUMNS + """,
                        COALESCE(summary.negotiated, FALSE) AS negotiated,
-                       summary.fare_state, summary.driver_quote_count
+                       summary.fare_state, summary.driver_quote_count, cash_received_at
                 FROM rides
                 LEFT JOIN LATERAL (
                     SELECT TRUE AS negotiated,
@@ -199,6 +199,8 @@ def update_presence(body: Presence, user=Depends(require_approved_driver),
             conn.execute("DELETE FROM driver_presence WHERE driver_id=%s AND session_hash=%s",
                          (uid, session))
         else:
+            if conn.execute("SELECT vehicle_hold FROM driver_profiles WHERE user_id=%s", (uid,)).fetchone()[0]:
+                raise HTTPException(403, "Vehicle access suspended")
             conn.execute("""
                 INSERT INTO driver_presence (driver_id,session_hash,latitude,longitude)
                 VALUES (%s,%s,%s,%s)
@@ -1094,7 +1096,9 @@ def _ride_charge_context(cur, ride_id, user, *, lock=False):
                ride.pickup_latitude, ride.pickup_longitude,
                agreement.fare_rule_id, agreement.amount_paisa AS original_fare_paisa,
                agreement.offer_id, agreement.commission_bps, rule.waiting_paisa_per_minute,
-               COALESCE(change.fare_paisa, agreement.amount_paisa) AS fare_paisa
+               ride.direct_paisa, ride.direct_confirmed,
+               COALESCE(change.fare_paisa, agreement.amount_paisa,
+                        CASE WHEN ride.direct_confirmed THEN ride.direct_paisa END) AS fare_paisa
         FROM rides AS ride
         LEFT JOIN ride_fare_agreements AS agreement ON agreement.ride_id = ride.id
         LEFT JOIN fare_rules AS rule ON rule.id = agreement.fare_rule_id
@@ -1331,6 +1335,41 @@ def decide_destination_change(ride_id: int, body: ChargeDecision, user=Depends(c
         return cur.fetchone()
 
 
+class TripAction(BaseModel):
+    action: Literal["propose", "confirm", "decline", "cash", "rate", "cancel"]
+    amount: int | None = Field(default=None, strict=True, gt=0, le=2147483647)
+    stars: int | None = Field(default=None, strict=True, ge=1, le=5)
+
+
+@router.post("/{ride_id}/action")
+def trip_action(ride_id: int, body: TripAction, user=Depends(current_user)):
+    with connect_db() as db, db.cursor(row_factory=dict_row) as cur:
+        ride = _ride_charge_context(cur, ride_id, user, lock=True)
+        driver = ride["driver_user_id"] == user["user_id"]
+        state = ride["status"]
+        action = body.action
+        if action == "cancel" and state in ("requested", "accepted"):
+            cur.execute("UPDATE rides SET status='cancelled',cancelled_by=%s WHERE id=%s",
+                        ("driver" if driver else "customer", ride_id))
+            cur.execute("UPDATE ride_negotiations SET expires_at=least(expires_at,clock_timestamp()) WHERE ride_id=%s", (ride_id,))
+        elif state == "completed" and driver and action == "cash" and ride["fare_paisa"]:
+            cur.execute("UPDATE rides SET cash_received_at=coalesce(cash_received_at,now()) WHERE id=%s", (ride_id,))
+        elif state == "completed" and not driver and action == "rate" and body.stars:
+            cur.execute("UPDATE rides SET customer_rating=%s WHERE id=%s", (body.stars, ride_id))
+        elif state in ("accepted", "in_progress") and not ride["offer_id"] and not ride["direct_confirmed"]:
+            if driver and action == "propose" and body.amount:
+                cur.execute("UPDATE rides SET direct_paisa=%s WHERE id=%s", (body.amount, ride_id))
+            elif (not driver and action in ("confirm", "decline") and body.amount
+                  and body.amount == ride["direct_paisa"]):
+                cur.execute("UPDATE rides SET direct_confirmed=%s,direct_paisa=%s WHERE id=%s",
+                            (action == "confirm", body.amount if action == "confirm" else None, ride_id))
+            else:
+                raise HTTPException(409, "Check the latest fare and retry")
+        else:
+            raise HTTPException(409, "Action unavailable for this trip")
+        return {"saved": True}
+
+
 @router.get("/{ride_id}")
 def get_ride(ride_id: int, user=Depends(current_user)):
     roles = user.get("roles", [])
@@ -1340,7 +1379,18 @@ def get_ride(ride_id: int, user=Depends(current_user)):
             cur.execute(
                 """
                 SELECT id, pickup, dropoff, status, created_at, booking_mode, vehicle_type, accepted_at, completed_at,
-                       pickup_latitude, pickup_longitude
+                       pickup_latitude, pickup_longitude, direct_paisa, direct_confirmed,
+                       cash_received_at, customer_rating, cancelled_by,
+                       EXISTS (SELECT 1 FROM ride_fare_agreements a WHERE a.ride_id=rides.id) AS negotiated,
+                       (SELECT json_build_object('latitude',p.latitude,'longitude',p.longitude,'updated',p.seen_at)
+                        FROM driver_presence p JOIN auth_sessions s ON s.token_hash=p.session_hash
+                        WHERE p.driver_id=rides.driver_user_id AND rides.status IN ('accepted','in_progress')
+                          AND s.revoked_at IS NULL AND s.expires_at>now()
+                          AND p.seen_at>now()-interval '60 seconds') AS driver_location,
+                       (SELECT json_build_object('name',a.details->>'full_name','plate',a.details->>'vehicle_registration_number',
+                              'vehicle',a.details->>'vehicle_make_model','colour',a.details->>'vehicle_colour')
+                         FROM driver_applications a WHERE a.user_id=rides.driver_user_id
+                         AND rides.status IN ('accepted','in_progress')) AS driver_info
                 FROM rides
                 WHERE id = %s
                   AND ((%s AND customer_user_id = %s)
@@ -1372,7 +1422,9 @@ def advance_ride(ride_id, driver_id, previous, target):
         with conn.cursor() as cur:
             cur.execute(
                 """
-                SELECT status FROM rides
+                SELECT status, direct_paisa, direct_confirmed,
+                       EXISTS (SELECT 1 FROM ride_fare_agreements a WHERE a.ride_id=rides.id)
+                FROM rides
                 WHERE id = %s AND driver_user_id = %s
                 FOR UPDATE
                 """,
@@ -1385,6 +1437,15 @@ def advance_ride(ride_id, driver_id, previous, target):
                 return {"status": target}
             if ride[0] != previous:
                 raise HTTPException(409, "Ride cannot move to that status")
+            if target == "in_progress" and not ride[3] and not (ride[1] and ride[2]):
+                raise HTTPException(409, "Customer must confirm the fare before the ride starts")
+            if target == "completed" and not ride[3]:
+                if not ride[2] or not ride[1]:
+                    raise HTTPException(409, "Customer must confirm the direct fare before completion")
+                cur.execute("""INSERT INTO driver_commission_ledger
+                    (ride_id,driver_user_id,transportation_fare_paisa,commission_paisa)
+                    VALUES (%s,%s,%s,%s)""",
+                    (ride_id, driver_id, ride[1], transport_commission(ride[1])))
             cur.execute(
                 """
                 UPDATE rides

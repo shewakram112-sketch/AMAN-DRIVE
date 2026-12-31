@@ -38,6 +38,9 @@ class MobileTest(unittest.TestCase):
             dispatch = Path("migrations/034_driver_presence.sql").read_text()
             for _ in range(2):
                 db.execute(dispatch.strip().removeprefix("BEGIN;").removesuffix("COMMIT;"))
+            operations = Path("migrations/035_trip_operations.sql").read_text()
+            for _ in range(2):
+                db.execute(operations.strip().removeprefix("BEGIN;").removesuffix("COMMIT;"))
         self.db = db
 
         class Connection:
@@ -222,16 +225,25 @@ class MobileTest(unittest.TestCase):
             drivers.append(driver)
             uid = self.call("/auth/me",driver)["user_id"]
             self.call("/rides/available",driver,status=403)
-            details = {"vehicle_type": "bike"}
-            self.db.execute("""INSERT INTO driver_applications
-                (user_id,status,submitted_revision,details) VALUES (%s,'pending',0,'{"vehicle_type":"bike"}')""", (uid,))
+            details = dict(full_name="Test Driver",date_of_birth="1990-01-01",
+                           cnic_number="1111122222223",cnic_lifetime=True,license_number="TEST-123",
+                           license_category="Bike",license_expiry="2099-12-31",license_back_has_details=False,
+                           registration_has_extra_pages=False,vehicle_owned_by_driver=True,vehicle_type="bike",
+                           vehicle_registration_number="TEST-123",vehicle_make_model="Test vehicle",
+                           vehicle_colour="Black",city="Karachi")
+            self.call("/driver/application/submit", driver, details, 422)
+            picture=io.BytesIO()
+            Image.new("RGB",(32,32),"green").save(picture,format="PNG")
             for kind in driver_documents.required_documents(details):
-                self.db.execute("""INSERT INTO driver_documents
-                    (id,user_id,document_type,content_type,content,sha256)
-                    VALUES (%s,%s,%s,'image/png',%s,%s)""",
-                    (secrets.token_hex(16),uid,kind,b"test","0"*64))
+                uploaded=self.client.put("/driver/documents/"+kind,content=picture.getvalue(),
+                    headers={"Authorization": "Bearer "+driver, "Content-Type":"image/png"})
+                self.assertEqual(uploaded.status_code,200)
+            submitted=self.call("/driver/application/submit", driver, details)
+            self.assertEqual(submitted["status"],"pending")
+            self.assertEqual(self.client.get(f"/admin/drivers/{uid}/documents/driver_selfie",
+                headers={"Authorization":"Bearer "+admin}).content,picture.getvalue())
             review = f"/auth/admin/drivers/{uid}/review"
-            body = dict(decision="approved", reason="Local review", expected_revision=0)
+            body = dict(decision="approved", reason="Local review", expected_revision=submitted["revision"])
             self.call(review, admin, body, 422)
             self.call(review, admin, dict(body, documents_reviewed=True))
             self.online(driver)
@@ -248,8 +260,39 @@ class MobileTest(unittest.TestCase):
         self.assertIn(ride["id"],available(second))
         self.call(path+"/accept",second,{})
         self.call(path+"/complete",second,{},409)
+        self.call(path+"/start",second,{},409)
+        self.call(path+"/complete",second,{},409)
+        self.assertIsNotNone(self.call(path,customer)["driver_location"])
+        self.call(path,first,status=404)
+        self.call(path+"/action",second,dict(action="propose",amount=120000))
+        self.call(path+"/action",customer,dict(action="confirm",amount=100000),409)
+        self.call(path+"/start",second,{},409)
+        self.call(path+"/action",customer,dict(action="confirm",amount=120000))
+        self.call(path+"/action",second,dict(action="propose",amount=150000),409)
         self.call(path+"/start",second,{})
         self.call(path+"/complete",second,{})
+        self.call(path+"/complete",second,{})
+        self.call(path+"/action",second,dict(action="cash"))
+        self.call(path+"/action",customer,dict(action="rate", stars=5))
+        result=self.call(path,customer)
+        self.assertIsNone(result["driver_location"])
+        self.assertEqual(result["customer_rating"],5)
+        self.assertIsNotNone(result["cash_received_at"])
+        self.assertEqual(self.db.execute("SELECT commission_paisa FROM driver_commission_ledger WHERE ride_id=%s",
+                                        (ride["id"],)).fetchall(), [(12000,)])
+        root="/admin/operations/"
+        self.call(root+"ride",admin,status=403)
+        self.db.execute("UPDATE admin_credentials SET can_manage_pricing=true WHERE user_id=%s",(admin_id,))
+        for scope in ["ride","customer","vehicle","driver"]:
+            self.assertTrue(self.call(root+scope,admin)["items"])
+        uid=self.call("/auth/me",second)["user_id"]
+        for scope in ["vehicle","driver"]:
+            for value in [True, False]:
+                self.call(f"{root}{scope}/{uid}",admin,dict(blocked=value,reason="Test review"))
+                if scope=="vehicle" and value:
+                    self.assertEqual(self.call("/rides/available",second),[])
+                    self.call("/rides/presence",second,{"point":{"latitude":24,"longitude":67}},403)
+        self.call("/auth/me",second,status=401)
         self.assertEqual(self.call("/rides/mine",customer)[0]["status"],"completed")
 
 
@@ -277,7 +320,7 @@ class MobileTest(unittest.TestCase):
         self.online(driver)
         first = self.call("/rides/updates", driver)
         self.assertEqual(first["ids"], [])
-        _, far = self.booking(31.52, 74.35)
+        owner, far = self.booking(31.52, 74.35)
         _, near = self.booking(24.861, 67.012)
         current = self.call("/rides/updates?cursor=" + first["cursor"], driver)
         self.assertEqual(current["ids"], [near["id"], far["id"]])
@@ -304,7 +347,7 @@ class MobileTest(unittest.TestCase):
 
     def test_unlimited_distance_and_availability(self):
         driver = self.approved()
-        _, far = self.booking(31.52, 74.35)
+        owner, far = self.booking(31.52, 74.35)
         _, near = self.booking(24.861, 67.012)
         _, manual = self.booking(None, None)
         accept = f"/rides/{far['id']}/accept"
@@ -329,12 +372,34 @@ class MobileTest(unittest.TestCase):
         self.call(accept, driver, {})
         self.assertEqual(ids(), [])
         self.call(f"/rides/{near['id']}/accept", driver, {}, 409)
+        action = f"/rides/{far['id']}/action"
+        self.call(action, driver, dict(action="propose",amount=50000))
+        self.call(action, owner, dict(action="confirm",amount=50000))
         self.call(f"/rides/{far['id']}/start", driver, {})
         self.assertEqual(ids(), [])
         self.call(f"/rides/{far['id']}/complete", driver, {})
         self.assertIn(near["id"], ids())
         self.call("/rides/presence", driver, {"point": None})
         self.assertEqual(ids(), [])
+
+    def test_public_notices_and_private_cache(self):
+        for page in ["/privacy","/account-deletion"]:
+            response=self.client.get(page)
+            self.assertEqual(response.status_code,200)
+            self.assertIn("text/html",response.headers["content-type"])
+        self.assertEqual(self.client.get("/auth/me").headers["cache-control"],"no-store")
+
+    def test_cancel_and_privacy(self):
+        customer, ride = self.booking(24, 67)
+        driver = self.approved()
+        self.online(driver)
+        path = f"/rides/{ride['id']}"
+        self.call(path+"/accept", driver, {})
+        self.call(path+"/action", driver, {"action":"cancel"})
+        data = self.call(path, customer)
+        self.assertEqual(data["cancelled_by"], "driver")
+        self.assertIsNone(data["driver_location"])
+        self.call(path+"/start",driver,{},409)
 
     def test_distant_five_quotes(self):
         customer, ride = self.booking(31.52, 74.35, multi_offer=True, offer_paisa=100000,
@@ -343,8 +408,11 @@ class MobileTest(unittest.TestCase):
         drivers = [self.approved() for _ in range(6)]
         body = dict(offer_id=ride["offer"]["id"], driver_location=dict(latitude=24.86, longitude=67.01))
         self.call(path+"/driver-assent", drivers[0], body, 404)
-        with patch.object(rides, "_road_leg", return_value=(10000, 900)), patch.object(
-                rides, "_estimate_negotiated_fare", return_value={"commission_bps": 1000}):
+        rule=self.db.execute("""INSERT INTO fare_rules
+            (booking_mode,vehicle_type,base_paisa,per_kilometer_paisa,minimum_paisa,effective_from)
+            VALUES ('local_city','bike',15000,2000,16000,now()) RETURNING id""").fetchone()[0]
+        self.db.execute("INSERT INTO driver_cost_rules VALUES (%s,2,26000,100,50,50,18000,0,0)",(rule,))
+        with patch.object(rides, "_road_leg", return_value=(10000, 900)):
             for index, driver in enumerate(drivers):
                 self.online(driver)
                 self.call(path+"/driver-assent", driver, body, 200 if index < 5 else 409)
@@ -356,6 +424,14 @@ class MobileTest(unittest.TestCase):
         self.call(path+"/select-driver", customer, choice, 409)
         self.online(drivers[0])
         self.call(path+"/select-driver", customer, choice)
+        offer=self.db.execute("SELECT max(id) FROM ride_fare_offers WHERE ride_id=%s",(ride["id"],)).fetchone()[0]
+        self.call(path+"/lock",customer,dict(offer_id=offer))
+        trip=f"/rides/{ride['id']}"
+        self.call(trip+"/action",drivers[0],dict(action="propose",amount=40000),409)
+        self.call(trip+"/start",drivers[0],{})
+        self.call(trip+"/complete",drivers[0],{})
+        self.assertEqual(self.db.execute("SELECT commission_paisa FROM driver_commission_ledger WHERE ride_id=%s",
+                                         (ride["id"],)).fetchone()[0],10000)
 
 
 if __name__ == "__main__":

@@ -1,3 +1,10 @@
+import 'dart:async';
+
+import 'package:latlong2/latlong.dart';
+
+import 'fare_offers_screen.dart' show parseFarePaisa;
+import 'pickup_map.dart';
+
 import 'package:flutter/material.dart';
 
 import 'address_lookup.dart';
@@ -29,16 +36,234 @@ class RideDetailScreen extends StatefulWidget {
 class _RideDetailScreenState extends State<RideDetailScreen> {
   late Future<_RideDetails> _ride;
   bool _saving = false;
+  Timer? _timer;
+  bool _reading = false;
+  bool _active = false;
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _poll() async {
+    if (!mounted ||
+        !_active ||
+        _saving ||
+        _reading ||
+        WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed ||
+        ModalRoute.of(context)?.isCurrent != true) {
+      return;
+    }
+    _reading = true;
+    final old = _ride;
+    try {
+      final data = await _loadRide();
+      if (mounted && !_saving && old == _ride) {
+        setState(() => _ride = Future.value(data));
+      }
+    } catch (_) {
+      if (mounted) setState(() => _locationStale = true);
+    } finally {
+      _reading = false;
+    }
+  }
+
+  bool _locationStale = false;
+
+  Future<void> _act(String action, {int? amount, int? stars}) async {
+    if (action == 'cash' || action == 'cancel') {
+      final accepted = await showDialog<bool>(
+        context: context,
+        builder: (c) => AlertDialog(
+          title: Text(
+            action == 'cash' ? 'Confirm cash received?' : 'Cancel this ride?',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(c),
+              child: const Text('Back'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(c, true),
+              child: const Text('Confirm'),
+            ),
+          ],
+        ),
+      );
+      if (accepted != true || !mounted) return;
+    }
+    await _advance(
+      (id) => widget.api.tripAction(id, action, amount: amount, stars: stars),
+    );
+  }
+
+  Future<void> _offer() async {
+    final form = GlobalKey<FormState>();
+    int? amount;
+    final value = await showDialog<int>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Propose fare'),
+        content: Form(
+          key: form,
+          child: TextFormField(
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration: const InputDecoration(labelText: 'Fare in PKR'),
+            validator: (input) {
+              amount = parseFarePaisa(input ?? '');
+              return amount == null ? 'Enter a positive fare' : null;
+            },
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(c),
+            child: const Text('Back'),
+          ),
+          FilledButton(
+            onPressed: () {
+              if (form.currentState!.validate()) Navigator.pop(c, amount);
+            },
+            child: const Text('Send fare'),
+          ),
+        ],
+      ),
+    );
+    if (mounted && value != null) await _act('propose', amount: value);
+  }
+
+  List<Widget> _tripTools(Map<String, dynamic> ride) {
+    final status = ride['status'];
+    final amount = ride['direct_paisa'] as int?;
+    final active = status == 'accepted' || status == 'in_progress';
+    final info = ride['driver_info'] as Map?;
+    final gps = ride['driver_location'] as Map?;
+    final point = gps == null
+        ? null
+        : LatLng(
+            (gps['latitude'] as num).toDouble(),
+            (gps['longitude'] as num).toDouble(),
+          );
+    return [
+      if (active && !widget.driver && info != null) ...[
+        ListTile(
+          leading: const Icon(Icons.directions_car_outlined),
+          title: Text(info['name'] ?? 'Assigned driver'),
+          subtitle: Text(
+            [
+              info['vehicle'],
+              info['colour'],
+              info['plate'],
+            ].whereType<String>().join(' · '),
+          ),
+        ),
+        if (point == null || _locationStale)
+          const Text('Waiting for a recent driver location')
+        else ...[
+          ListTile(
+            title: const Text('Driver location'),
+            subtitle: Text(
+              '${point.latitude.toStringAsFixed(5)}, ${point.longitude.toStringAsFixed(5)} · ${gps?["updated"]}',
+            ),
+          ),
+          if (PickupMap.available)
+            PickupMap(
+              key: ValueKey(point),
+              center: point,
+              tracking: true,
+              onMoved: (_) {},
+            ),
+        ],
+      ],
+      if (active && ride['negotiated'] == false) ...[
+        if (amount != null)
+          ListTile(
+            title: Text(
+              ride['direct_confirmed'] == true
+                  ? 'Confirmed fare'
+                  : 'Proposed fare',
+            ),
+            trailing: Text(_pkr(amount)),
+          ),
+        if (ride['direct_confirmed'] != true)
+          if (widget.driver)
+            OutlinedButton(
+              onPressed: _saving ? null : _offer,
+              child: Text(
+                amount == null ? 'Propose fare' : 'Change proposed fare',
+              ),
+            )
+          else if (amount != null)
+            Wrap(
+              children: [
+                FilledButton(
+                  onPressed: _saving
+                      ? null
+                      : () => _act('confirm', amount: amount),
+                  child: const Text('Confirm fare'),
+                ),
+                TextButton(
+                  onPressed: _saving
+                      ? null
+                      : () => _act('decline', amount: amount),
+                  child: const Text('Decline fare'),
+                ),
+              ],
+            )
+          else
+            const Text('Waiting for the driver to propose a fare.'),
+      ],
+      if (status == 'requested' || status == 'accepted')
+        TextButton(
+          onPressed: _saving ? null : () => _act('cancel'),
+          child: const Text('Cancel ride'),
+        ),
+      if (status == 'completed') ...[
+        if (ride['cash_received_at'] != null)
+          const ListTile(
+            leading: Icon(Icons.check_circle_outline),
+            title: Text('Driver confirmed cash received'),
+          )
+        else if (widget.driver &&
+            (ride['negotiated'] == true || ride['direct_confirmed'] == true))
+          OutlinedButton(
+            onPressed: _saving ? null : () => _act('cash'),
+            child: const Text('Record cash received'),
+          ),
+        if (!widget.driver) ...[
+          const Text('Rate your trip'),
+          Wrap(
+            children: [
+              for (var i = 1; i <= 5; i++)
+                IconButton(
+                  tooltip: 'Rate $i out of 5',
+                  onPressed: _saving ? null : () => _act('rate', stars: i),
+                  icon: Icon(
+                    i <= (ride['customer_rating'] as int? ?? 0)
+                        ? Icons.star
+                        : Icons.star_border,
+                  ),
+                ),
+            ],
+          ),
+        ],
+      ],
+    ];
+  }
 
   @override
   void initState() {
     super.initState();
     _ride = _loadRide();
+    _timer = Timer.periodic(const Duration(seconds: 20), (_) => _poll());
   }
 
   Future<_RideDetails> _loadRide() async {
     final ride = await widget.api.getRide(widget.rideId);
     final status = ride['status'];
+    _active = const {'requested', 'accepted', 'in_progress'}.contains(status);
+    _locationStale = false;
     final showCharges =
         mounted && (status == 'in_progress' || status == 'completed');
     return (
@@ -366,7 +591,8 @@ class _RideDetailScreenState extends State<RideDetailScreen> {
         child: FutureBuilder<_RideDetails>(
           future: _ride,
           builder: (context, snapshot) {
-            if (snapshot.connectionState != ConnectionState.done) {
+            if (!snapshot.hasData &&
+                snapshot.connectionState != ConnectionState.done) {
               return const Center(child: CircularProgressIndicator());
             }
             if (snapshot.hasError) {
@@ -402,11 +628,15 @@ class _RideDetailScreenState extends State<RideDetailScreen> {
                   title: const Text('Status'),
                   subtitle: Text(status.replaceAll('_', ' ')),
                 ),
+                ..._tripTools(ride),
                 if (details.destination case final destination?)
                   _destinationDetails(destination, status),
                 if (details.waiting case final waiting?)
                   _waitingDetails(waiting, status),
-                if (widget.driver && status == 'accepted')
+                if (widget.driver &&
+                    status == 'accepted' &&
+                    (ride['negotiated'] == true ||
+                        ride['direct_confirmed'] == true))
                   FilledButton(
                     onPressed: _saving
                         ? null

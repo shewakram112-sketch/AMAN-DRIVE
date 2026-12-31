@@ -62,19 +62,11 @@ def send_spext_otp(phone, code, api_key, key_field):
     try:
         with urlopen(request, timeout=8) as response:
             result = json.loads(response.read(65536))
-    except Exception as exc:
-        detail = str(exc)
-        if hasattr(exc, "read"):
-            try:
-                detail = exc.read(2000).decode("utf-8", "replace")
-            except Exception:
-                pass
-        detail = detail.replace(api_key, "[REDACTED]")
-        raise HTTPException(502, f"SMS transport error ({type(exc).__name__}): {detail[:300]}") from None
+    except Exception:
+        raise HTTPException(502, "SMS delivery failed") from None
 
     if not isinstance(result, dict) or result.get("STATUS") != "SUCCESSFUL":
-        safe = {k: result[k] for k in ("STATUS", "ERROR_FILTER", "ERROR_CODE", "ERROR_DESCRIPTION") if isinstance(result, dict) and k in result}
-        raise HTTPException(502, f"SMS provider rejected request: {json.dumps(safe)}")
+        raise HTTPException(502, "SMS provider rejected request")
 
 
 class PhoneRequest(BaseModel):
@@ -334,6 +326,11 @@ def _verify_otp(body, *, deletion=False):
                             """,
                             (user_id,),
                         )
+                    if conn.execute("""SELECT 1 FROM user_roles r WHERE user_id=%s AND role=%s
+                           AND COALESCE((to_jsonb(r)->>'suspended')::boolean,false)""",
+                                    (user_id,body.role)).fetchone():
+                        conn.commit()
+                        raise HTTPException(403, "Account access suspended")
                     token = secrets.token_urlsafe(32)
                     persistent = body.role == "customer" and customer_profile_ready(conn)
                     create_session(conn, token, user_id, body.role, None if persistent else 24)
@@ -406,9 +403,12 @@ def current_user(
                 headers={"WWW-Authenticate": "Bearer"},
             )
         roles = conn.execute(
-            "SELECT role FROM user_roles WHERE user_id = %s AND role = COALESCE(%s,role) ORDER BY role",
+            """SELECT role FROM user_roles r WHERE user_id = %s AND role = COALESCE(%s,role)
+               AND NOT COALESCE((to_jsonb(r)->>'suspended')::boolean,false) ORDER BY role""",
             (user[0], user[2]),
         ).fetchall()
+        if not roles:
+            raise HTTPException(403, "Account access suspended")
         driver = conn.execute(
             "SELECT approval_status FROM driver_profiles WHERE user_id = %s",
             (user[0],),

@@ -446,6 +446,9 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Offline'));
       await tester.pumpAndSettle();
+      expect(calls, isNot(contains('start')));
+      await tester.tap(find.text('Go online'));
+      await tester.pumpAndSettle();
       expect(calls, containsAllInOrder(['permission', 'start']));
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
       await tester.pump(const Duration(seconds: 70));

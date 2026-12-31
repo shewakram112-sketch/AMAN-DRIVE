@@ -1,4 +1,5 @@
 from pathlib import Path
+import os
 
 from fastapi.responses import FileResponse
 
@@ -11,6 +12,8 @@ app = FastAPI(title="AMAN DRIVE API", version="0.1.0")
 
 from rides import router as rides_router
 app.include_router(rides_router)
+from operations import router as operations_router
+app.include_router(operations_router)
 app.include_router(auth_router)
 from mobile_accounts import router as mobile_router
 app.include_router(mobile_router)
@@ -50,7 +53,8 @@ app.add_middleware(
         r"http://(?:localhost|127\.0\.0\.1)(?::[0-9]+)?"
         if dev_login_key() is not None else None
     ),
-    allow_origins=['https://expert-spoon-jrgrxqgx74rp2476-3000.app.github.dev', 'https://expert-spoon-jrgrxqgx74rp2476-8082.app.github.dev', 'https://expert-spoon-jrgrxqgx74rp2476-8083.app.github.dev'],
+    allow_origins=[origin.strip() for origin in os.getenv("WEB_ALLOWED_ORIGINS", "").split(",")
+                   if origin.strip().startswith("https://")],
     allow_methods=['POST', 'GET', 'PUT'],
     allow_headers=['Content-Type', 'Authorization'],
 )
@@ -65,10 +69,23 @@ def account_deletion_page():
 
 
 # Optional local web preview on the API origin.
-import os as _preview_os
-from pathlib import Path as _PreviewPath
+from pathlib import Path
+import os as _PreviewPath
 from fastapi.staticfiles import StaticFiles as _PreviewFiles
 
-if _preview_os.environ.get('SERVE_WEB_PREVIEW') == '1':
+if os.environ.get('SERVE_WEB_PREVIEW') == '1':
     _preview_dir = _PreviewPath(__file__).resolve().parent.parent / 'build' / 'web'
     app.mount('/', _PreviewFiles(directory=str(_preview_dir), html=True), name='web-preview')
+
+@app.get("/privacy", include_in_schema=False)
+def privacy_page():
+    return FileResponse(Path(__file__).with_name("privacy.html"), media_type="text/html")
+
+
+@app.middleware("http")
+async def private_responses(request, call_next):
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    if "authorization" in request.headers or request.url.path.startswith(("/auth/", "/admin/")):
+        response.headers["Cache-Control"] = "no-store"
+    return response
