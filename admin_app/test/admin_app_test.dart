@@ -29,6 +29,22 @@ http.Client readyClient(Future<http.Response> Function(http.Request) login) =>
     });
 
 void main() {
+  testWidgets('Password visibility is opt in and reversible', (tester) async {
+    await tester.pumpWidget(
+      AmanDriveAdminApp(
+        client: readyClient((_) async => throw StateError('Unexpected login')),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final password = find.byType(EditableText).last;
+    expect(tester.widget<EditableText>(password).obscureText, isTrue);
+    await tester.tap(find.byTooltip('Show password'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<EditableText>(password).obscureText, isFalse);
+    await tester.tap(find.byTooltip('Hide password'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<EditableText>(password).obscureText, isTrue);
+  });
   testWidgets('connection retries never submit credentials', (tester) async {
     var checks = 0;
     final client = MockClient((request) async {
@@ -54,7 +70,10 @@ void main() {
     final client = readyClient((request) async {
       expect(request.url.path, '/admin/auth/login');
       expect(request.url.scheme, 'https');
-      expect((jsonDecode(request.body) as Map).keys, unorderedEquals(['email', 'password']));
+      expect(
+        (jsonDecode(request.body) as Map).keys,
+        unorderedEquals(['email', 'password']),
+      );
       return http.Response('', 401);
     });
     await tester.pumpWidget(AmanDriveAdminApp(client: client));

@@ -27,6 +27,7 @@ class _AdminSignInScreenState extends State<AdminSignInScreen> {
   final _email = TextEditingController();
   final _password = TextEditingController();
   bool _busy = false;
+  bool _hidden = true;
   String? _error;
   bool _checking = true;
   bool _ready = false;
@@ -64,6 +65,7 @@ class _AdminSignInScreenState extends State<AdminSignInScreen> {
   Future<void> _signIn() async {
     if (!_ready || _busy || !_form.currentState!.validate()) return;
     setState(() {
+      _hidden = true;
       _busy = true;
       _error = null;
     });
@@ -148,11 +150,24 @@ class _AdminSignInScreenState extends State<AdminSignInScreen> {
                   TextFormField(
                     controller: _password,
                     enabled: !_busy,
-                    obscureText: true,
+                    obscureText: _hidden,
                     autocorrect: false,
                     enableSuggestions: false,
                     autofillHints: const [AutofillHints.password],
-                    decoration: const InputDecoration(labelText: 'Password'),
+                    decoration: InputDecoration(
+                      labelText: 'Password',
+                      suffixIcon: IconButton(
+                        tooltip: _hidden ? 'Show password' : 'Hide password',
+                        onPressed: _busy
+                            ? null
+                            : () => setState(() => _hidden = !_hidden),
+                        icon: Icon(
+                          _hidden
+                              ? Icons.visibility_outlined
+                              : Icons.visibility_off_outlined,
+                        ),
+                      ),
+                    ),
                     validator: (value) =>
                         (value ?? '').isEmpty ? 'Enter your password.' : null,
                     onFieldSubmitted: (_) => _signIn(),
