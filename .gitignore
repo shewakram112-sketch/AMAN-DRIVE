@@ -55,3 +55,6 @@ app.*.map.json
 *.pfx
 **/key.properties
 *.private.env
+
+# Local phone lab dependencies
+/.usb-venv/
