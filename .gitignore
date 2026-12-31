@@ -58,3 +58,9 @@ app.*.map.json
 
 # Local phone lab dependencies
 /.usb-venv/
+
+# Database archives must stay outside the repository
+*.dump
+*.dump.gpg
+*.dump.gpg.sha256
+*.pgpass
