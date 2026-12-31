@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:aman_drive/customer_profile.dart';
+import 'package:aman_drive/driver_background.dart';
 import 'package:aman_drive/main.dart';
 import 'package:aman_drive/otp_screen.dart';
 import 'package:aman_drive/ride_api.dart';
@@ -382,6 +383,95 @@ void main() {
     expect(api.online, isFalse);
     expect(find.text('No available rides.'), findsOneWidget);
   });
+
+  testWidgets('Locking and resuming does not disconnect an online driver', (
+    tester,
+  ) async {
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    final api = _Dispatch();
+    await tester.pumpWidget(
+      MaterialApp(home: RideScreen(api: api, driver: true)),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Offline'));
+    await tester.pumpAndSettle();
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    await tester.pump(const Duration(seconds: 65));
+    expect(api.online, isTrue);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    expect(find.text('Online'), findsOneWidget);
+    await tester.tap(find.text('Online'));
+    await tester.pumpAndSettle();
+    expect(api.online, isFalse);
+  });
+
+  testWidgets(
+    'Android tap opens only a current request and stops native tracking',
+    (tester) async {
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      final messenger = tester.binding.defaultBinaryMessenger;
+      DriverBackground.testEnabled = true;
+      final calls = <String>[];
+      var pending = 0;
+      var running = false;
+      messenger.setMockMethodCallHandler(DriverBackground.channel, (
+        call,
+      ) async {
+        calls.add(call.method);
+        switch (call.method) {
+          case 'permission':
+            return true;
+          case 'start':
+            running = true;
+          case 'stop':
+            running = false;
+          case 'running':
+            return running;
+          case 'takeRide':
+            final id = pending;
+            pending = 0;
+            return id;
+        }
+        return null;
+      });
+      addTearDown(() {
+        messenger.setMockMethodCallHandler(DriverBackground.channel, null);
+        DriverBackground.testEnabled = null;
+      });
+      final api = _Dispatch();
+      await tester.pumpWidget(
+        MaterialApp(home: RideScreen(api: api, driver: true)),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Offline'));
+      await tester.pumpAndSettle();
+      expect(calls, containsAllInOrder(['permission', 'start']));
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      await tester.pump(const Duration(seconds: 70));
+      expect(calls, isNot(contains('stop')));
+      api.open = true;
+      pending = 42;
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      expect(find.byType(BottomSheet), findsOneWidget);
+      expect(find.text('Start → End'), findsOneWidget);
+      await tester.tap(find.byTooltip('Decline ride'));
+      await tester.pumpAndSettle();
+      expect(api.open, isFalse);
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      pending = 42;
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      expect(find.byType(BottomSheet), findsNothing);
+      expect(find.textContaining('Ride unavailable'), findsOneWidget);
+      await tester.tap(find.text('Online'));
+      await tester.pumpAndSettle();
+      expect(running, isFalse);
+    },
+  );
 
   testWidgets('Driver settings disable foreground alerts', (tester) async {
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);

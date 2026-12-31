@@ -322,7 +322,7 @@ class _CustomerProfileState extends State<CustomerProfile> {
         if (widget.role == AccountRole.driver)
           SwitchListTile(
             title: const Text('New ride alerts'),
-            subtitle: const Text('While the driver rides screen is open'),
+            subtitle: const Text('While online, including the lock screen on Android'),
             value: _alerts,
             onChanged: _saving ? null : (v) => setState(() => _alerts = v),
           )

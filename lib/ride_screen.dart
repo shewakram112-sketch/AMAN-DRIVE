@@ -8,6 +8,7 @@ import 'customer_profile.dart';
 import 'sessions.dart';
 import 'address_lookup.dart';
 import 'booking_choices.dart';
+import 'driver_background.dart';
 import 'driver_commission_screen.dart';
 import 'driver_quotes_screen.dart';
 import 'fare_offers_screen.dart';
@@ -93,6 +94,12 @@ class _RideScreenState extends State<RideScreen> with WidgetsBindingObserver {
         : Future.value([]);
     if (widget.driver) {
       WidgetsBinding.instance.addObserver(this);
+      if (DriverBackground.enabled) {
+        DriverBackground.channel.setMethodCallHandler((call) async {
+          if (call.method == 'ride') await _resumeDriver();
+        });
+        WidgetsBinding.instance.addPostFrameCallback((_) => _resumeDriver());
+      }
       _initDriver();
       _poll = Timer.periodic(const Duration(seconds: 15), (_) => _heartbeat());
     }
@@ -106,6 +113,7 @@ class _RideScreenState extends State<RideScreen> with WidgetsBindingObserver {
 
   Future<void> _disconnect() async {
     try {
+      if (DriverBackground.enabled) await DriverBackground.stop();
       await widget.api.setOnline(false);
     } catch (_) {
       // The server also expires a lost connection after 60 seconds.
@@ -114,32 +122,79 @@ class _RideScreenState extends State<RideScreen> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.paused ||
-        state == AppLifecycleState.hidden) {
-      _paused = true;
-      if (_online) {
-        setState(() {
-          _online = false;
-          _rides = Future.value([]);
-          _seen = [];
-        });
-        unawaited(_disconnect());
+    _paused = state != AppLifecycleState.resumed;
+    if (!_paused && DriverBackground.enabled) unawaited(_resumeDriver());
+  }
+
+  Future<void> _resumeDriver() async {
+    if (!mounted) return;
+    final running = await DriverBackground.running(widget.api.token);
+    if (!mounted) return;
+    if (!_updating && running != _online) {
+      setState(() {
+        _online = running;
+        _rides = _available();
+      });
+    }
+    final id = await DriverBackground.takeRide();
+    if (!mounted || id <= 0) return;
+    try {
+      final rides = await widget.api.list(driver: true);
+      if (!mounted) return;
+      final ride = rides.where((row) => row['id'] == id).firstOrNull;
+      if (ride == null) throw StateError('Unavailable');
+      Navigator.of(
+        context,
+      ).popUntil((route) => route.isFirst || route == ModalRoute.of(context));
+      if (ride['negotiated'] == true) {
+        await _openOffers(id);
+      } else {
+        await showModalBottomSheet<void>(
+          context: context,
+          builder: (sheet) =>
+              SafeArea(child: _rideCard(ride, true, sheet: sheet)),
+        );
       }
-    } else if (state == AppLifecycleState.resumed) {
-      _paused = false;
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Ride unavailable. Refresh rides to retry.'),
+          ),
+        );
+      }
     }
   }
 
   Future<void> _heartbeat({bool start = false}) async {
     if (_paused || _updating || (!start && !_online)) return;
+    if (!start && DriverBackground.enabled) {
+      if (!await DriverBackground.running(widget.api.token)) {
+        if (mounted && !_updating) await _resumeDriver();
+        return;
+      }
+      if (mounted) await _checkRides();
+      return;
+    }
     setState(() => _updating = true);
     try {
+      if (start && DriverBackground.enabled) {
+        await DriverBackground.permission();
+      }
+      if (!mounted) return;
       await widget.api.setOnline(true);
       if (!mounted || _paused || (!start && !_online)) {
         await _disconnect();
         return;
       }
       if (start) {
+        if (DriverBackground.enabled) {
+          await DriverBackground.start(widget.api.token, _alerts);
+          if (!mounted) {
+            await _disconnect();
+            return;
+          }
+        }
         setState(() {
           _online = true;
           _rides = _available();
@@ -178,10 +233,15 @@ class _RideScreenState extends State<RideScreen> with WidgetsBindingObserver {
   bool _alerts = false;
   List<int>? _seen;
 
+  void _setAlerts(bool value) {
+    _alerts = value;
+    if (DriverBackground.enabled) unawaited(DriverBackground.alerts(value));
+  }
+
   Future<void> _initDriver() async {
     try {
       final profile = await widget.api.profile('driver');
-      if (mounted) _alerts = profile['alerts'] == true;
+      if (mounted) _setAlerts(profile['alerts'] == true);
     } catch (_) {
       // Manual refresh remains available during network interruptions.
     }
@@ -302,6 +362,9 @@ class _RideScreenState extends State<RideScreen> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    if (widget.driver && DriverBackground.enabled) {
+      DriverBackground.channel.setMethodCallHandler(null);
+    }
     if (_online) unawaited(_disconnect());
     _poll?.cancel();
     _pickup.dispose();
@@ -539,7 +602,7 @@ class _RideScreenState extends State<RideScreen> with WidgetsBindingObserver {
               tooltip: 'Refresh rides',
             ),
           AccountMenu(
-            onAlerts: (enabled) => _alerts = enabled,
+            onAlerts: _setAlerts,
             api: widget.api,
             role: widget.driver ? AccountRole.driver : AccountRole.customer,
           ),
@@ -928,7 +991,20 @@ class _RideScreenState extends State<RideScreen> with WidgetsBindingObserver {
     );
   }
 
-  Widget _rideCard(Map<String, dynamic> ride, bool canAccept) {
+  Widget _rideCard(
+    Map<String, dynamic> ride,
+    bool canAccept, {
+    BuildContext? sheet,
+  }) {
+    Future<void> respond(bool accept) async {
+      if (sheet != null) Navigator.pop(sheet);
+      final id = ride['id'] as int;
+      await _save(
+        () => accept ? widget.api.accept(id) : widget.api.decline(id),
+        accept ? 'Ride accepted.' : 'Ride declined.',
+      );
+    }
+
     final date = DateTime.tryParse(ride['created_at']?.toString() ?? '')
         ?.toLocal();
     return Card(
@@ -937,12 +1013,7 @@ class _RideScreenState extends State<RideScreen> with WidgetsBindingObserver {
             ? IconButton(
                 icon: const Icon(Icons.close),
                 tooltip: 'Decline ride',
-                onPressed: _saving
-                    ? null
-                    : () => _save(
-                        () => widget.api.decline(ride['id'] as int),
-                        'Ride declined.',
-                      ),
+                onPressed: _saving ? null : () => respond(false),
               )
             : widget.driver
             ? null
@@ -974,12 +1045,7 @@ class _RideScreenState extends State<RideScreen> with WidgetsBindingObserver {
               )
             : canAccept
             ? TextButton(
-                onPressed: _saving
-                    ? null
-                    : () => _save(
-                        () => widget.api.accept(ride['id'] as int),
-                        'Ride accepted.',
-                      ),
+                onPressed: _saving ? null : () => respond(true),
                 child: const Text('Accept'),
               )
             : IconButton(

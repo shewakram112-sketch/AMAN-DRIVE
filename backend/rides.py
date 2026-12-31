@@ -1,4 +1,8 @@
+import asyncio
 import json
+import secrets
+import threading
+from starlette.concurrency import run_in_threadpool
 import math
 import os
 from urllib.error import HTTPError
@@ -219,6 +223,57 @@ def _require_match(cur, ride_id, uid):
         raise HTTPException(409, "Driver is no longer available for this ride")
 
 
+# Only a wake-up crosses this process-local channel. Revalidate the session
+# and dispatch filters after every wake-up. Other workers catch up on timeout.
+class RideWakeups:
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.cursor = secrets.token_hex(12)
+        self.waiters = set()
+
+    def publish(self):
+        with self.lock:
+            self.cursor = secrets.token_hex(12)
+            listeners = tuple(self.waiters)
+        for loop, event in listeners:
+            try:
+                loop.call_soon_threadsafe(event.set)
+            except RuntimeError:
+                pass  # Worker is shutting down.
+
+    async def wait(self, cursor, timeout=22):
+        event = asyncio.Event()
+        key = (asyncio.get_running_loop(), event)
+        with self.lock:
+            if cursor != self.cursor:
+                return self.cursor
+            self.waiters.add(key)
+        try:
+            await asyncio.wait_for(event.wait(), timeout)
+        except asyncio.TimeoutError:
+            pass
+        finally:
+            with self.lock:
+                self.waiters.discard(key)
+        return self.cursor
+
+
+_wakeups = RideWakeups()
+
+
+@router.get("/updates")
+async def driver_updates(cursor: str = "", user=Depends(require_approved_driver),
+                         credentials=Depends(bearer)):
+    version = await _wakeups.wait(cursor)
+
+    def snapshot():
+        active = require_approved_driver(current_user(credentials))
+        rows = list_available_rides(active)
+        return {"cursor": version, "ids": [row["id"] for row in rows]}
+
+    return await run_in_threadpool(snapshot)
+
+
 @router.get("/available")
 def list_available_rides(user=Depends(require_approved_driver)):
     with connect_db() as conn:
@@ -348,6 +403,7 @@ def create_ride(body: RideRequest, user=Depends(current_user)):
         raise HTTPException(
             409, "You already have an active ride"
         ) from None
+    _wakeups.publish()
     return ride
 
 @router.post("/{ride_id}/decline")

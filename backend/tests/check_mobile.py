@@ -1,6 +1,7 @@
 """Run with httpx2 and the existing local PostgreSQL test instance (001-031).
 All schema and fixture changes run inside a transaction that is rolled back.
 """
+import asyncio
 import base64
 import io
 import os
@@ -270,6 +271,36 @@ class MobileTest(unittest.TestCase):
         ride = self.call("/rides", customer, dict(pickup="Start", dropoff="End", booking_mode="local_city",
                          vehicle_type="bike", pickup_latitude=lat, pickup_longitude=lon, **options), 201)
         return customer, ride
+
+    def test_driver_update_channel(self):
+        driver = self.approved()
+        self.online(driver)
+        first = self.call("/rides/updates", driver)
+        self.assertEqual(first["ids"], [])
+        _, far = self.booking(31.52, 74.35)
+        _, near = self.booking(24.861, 67.012)
+        current = self.call("/rides/updates?cursor=" + first["cursor"], driver)
+        self.assertEqual(current["ids"], [near["id"], far["id"]])
+        self.assertNotEqual(first["cursor"], current["cursor"])
+        other = self.approved("rickshaw")
+        self.online(other)
+        self.assertEqual(self.call("/rides/updates", other)["ids"], [])
+        self.call("/rides/presence", driver, {"point": None})
+        self.assertEqual(self.call("/rides/updates", driver)["ids"], [])
+        self.call("/auth/logout", driver, {}, 204)
+        self.call("/rides/updates", driver, status=401)
+
+    def test_push_wakes_and_cleans_up(self):
+        async def check():
+            signals = rides.RideWakeups()
+            original = signals.cursor
+            pending = asyncio.create_task(signals.wait(original))
+            await asyncio.sleep(0)
+            await asyncio.to_thread(signals.publish)
+            self.assertNotEqual(await asyncio.wait_for(pending, 1), original)
+            self.assertEqual(await signals.wait(signals.cursor, 0.001), signals.cursor)
+            self.assertFalse(signals.waiters)
+        asyncio.run(check())
 
     def test_unlimited_distance_and_availability(self):
         driver = self.approved()
