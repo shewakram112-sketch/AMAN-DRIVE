@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 
 import 'account_menu.dart';
@@ -30,7 +31,7 @@ class RideScreen extends StatefulWidget {
   State<RideScreen> createState() => _RideScreenState();
 }
 
-class _RideScreenState extends State<RideScreen> {
+class _RideScreenState extends State<RideScreen> with WidgetsBindingObserver {
   final _form = GlobalKey<FormState>();
   final _pickup = TextEditingController();
   final _dropoff = TextEditingController();
@@ -91,16 +92,91 @@ class _RideScreenState extends State<RideScreen> {
         ? widget.api.list(driver: false)
         : Future.value([]);
     if (widget.driver) {
+      WidgetsBinding.instance.addObserver(this);
       _initDriver();
-      _poll = Timer.periodic(const Duration(seconds: 15), (_) => _checkRides());
+      _poll = Timer.periodic(const Duration(seconds: 15), (_) => _heartbeat());
     }
     if (widget.driver) _assignedRides = widget.api.listAssigned();
   }
 
   Timer? _poll;
+  bool _online = false;
+  bool _updating = false;
+  bool _paused = false;
+
+  Future<void> _disconnect() async {
+    try {
+      await widget.api.setOnline(false);
+    } catch (_) {
+      // The server also expires a lost connection after 60 seconds.
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden) {
+      _paused = true;
+      if (_online) {
+        setState(() {
+          _online = false;
+          _rides = Future.value([]);
+          _seen = [];
+        });
+        unawaited(_disconnect());
+      }
+    } else if (state == AppLifecycleState.resumed) {
+      _paused = false;
+    }
+  }
+
+  Future<void> _heartbeat({bool start = false}) async {
+    if (_paused || _updating || (!start && !_online)) return;
+    setState(() => _updating = true);
+    try {
+      await widget.api.setOnline(true);
+      if (!mounted || _paused || (!start && !_online)) {
+        await _disconnect();
+        return;
+      }
+      if (start) {
+        setState(() {
+          _online = true;
+          _rides = _available();
+        });
+      } else {
+        await _checkRides();
+      }
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _online = false;
+          _rides = Future.value([]);
+        });
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Offline. $error')));
+        await _disconnect();
+      }
+    } finally {
+      if (mounted) setState(() => _updating = false);
+    }
+  }
+
+  Future<void> _toggleOnline() async {
+    if (!_online) return _heartbeat(start: true);
+    setState(() {
+      _online = false;
+      _updating = true;
+      _rides = Future.value([]);
+      _seen = [];
+    });
+    await _disconnect();
+    if (mounted) setState(() => _updating = false);
+  }
+
   bool _checking = false;
   bool _alerts = false;
-  Set<int>? _seen;
+  List<int>? _seen;
 
   Future<void> _initDriver() async {
     try {
@@ -112,8 +188,9 @@ class _RideScreenState extends State<RideScreen> {
   }
 
   Future<List<Map<String, dynamic>>> _available() async {
+    if (!_online) return [];
     final rides = await widget.api.list(driver: true);
-    if (mounted) _seen = rides.map((r) => r['id'] as int).toSet();
+    if (mounted) _seen = rides.map((r) => r['id'] as int).toList();
     return rides;
   }
 
@@ -121,7 +198,7 @@ class _RideScreenState extends State<RideScreen> {
     if (!mounted ||
         _saving ||
         _checking ||
-        !_alerts ||
+        !_online ||
         WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed ||
         ModalRoute.of(context)?.isCurrent != true) {
       return;
@@ -133,21 +210,19 @@ class _RideScreenState extends State<RideScreen> {
       if (!mounted ||
           previous != _rides ||
           _saving ||
-          !_alerts ||
+          !_online ||
           ModalRoute.of(context)?.isCurrent != true) {
         return;
       }
-      final ids = rides.map((r) => r['id'] as int).toSet();
-      final added = ids.difference(_seen ?? {});
-      if (_seen == null ||
-          added.isNotEmpty ||
-          _seen!.difference(ids).isNotEmpty) {
+      final ids = rides.map((r) => r['id'] as int).toList();
+      final added = ids.toSet().difference(_seen?.toSet() ?? {});
+      if (!listEquals(_seen, ids)) {
         setState(() {
           _rides = Future.value(rides);
         });
       }
       _seen = ids;
-      if (added.isNotEmpty) {
+      if (_alerts && added.isNotEmpty) {
         ScaffoldMessenger.of(context)
             .showSnackBar(const SnackBar(content: Text('New ride available')));
       }
@@ -226,6 +301,8 @@ class _RideScreenState extends State<RideScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    if (_online) unawaited(_disconnect());
     _poll?.cancel();
     _pickup.dispose();
     _dropoff.dispose();
@@ -449,6 +526,12 @@ class _RideScreenState extends State<RideScreen> {
             ? _bookingTitle()
             : Text(widget.driver ? 'Driver rides' : titles[_tab]),
         actions: [
+          if (widget.driver)
+            TextButton.icon(
+              onPressed: _updating ? null : _toggleOnline,
+              icon: Icon(_online ? Icons.wifi : Icons.wifi_off, size: 16),
+              label: Text(_online ? 'Online' : 'Offline'),
+            ),
           if (_tab < 2)
             IconButton(
               onPressed: _saving ? null : _reload,

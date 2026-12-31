@@ -331,7 +331,6 @@ void main() {
             expect(find.text('Driver rides'), findsOneWidget);
             expect(paths, [
               '/auth/me',
-              '/rides/available',
               '/auth/profile/driver',
               '/rides/assigned',
             ]);
@@ -367,6 +366,9 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('No available rides.'), findsOneWidget);
+    await tester.tap(find.text('Offline'));
+    await tester.pumpAndSettle();
+    expect(api.online, isTrue);
     api.open = true;
     await tester.pump(const Duration(seconds: 15));
     await tester.pumpAndSettle();
@@ -375,6 +377,9 @@ void main() {
     await tester.tap(find.byTooltip('Decline ride'));
     await tester.pumpAndSettle();
     expect(api.open, isFalse);
+    await tester.tap(find.text('Online'));
+    await tester.pumpAndSettle();
+    expect(api.online, isFalse);
     expect(find.text('No available rides.'), findsOneWidget);
   });
 
@@ -385,9 +390,12 @@ void main() {
       MaterialApp(home: RideScreen(api: api, driver: true)),
     );
     await tester.pumpAndSettle();
+    await tester.tap(find.text('Offline'));
+    await tester.pumpAndSettle();
+    expect(api.online, isTrue);
     api.open = true;
     await tester.pump(const Duration(seconds: 30));
-    expect(api.reads, 1);
+    expect(api.reads, greaterThan(1));
     expect(find.text('New ride available'), findsNothing);
   });
 
@@ -422,6 +430,10 @@ void main() {
 }
 
 class _Dispatch extends _Trips {
+  bool online = false;
+  @override
+  Future<void> setOnline(bool value) async => online = value;
+
   bool open = false;
   int reads = 0;
   bool alerts = true;

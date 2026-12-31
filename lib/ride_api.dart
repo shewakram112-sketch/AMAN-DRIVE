@@ -2,12 +2,42 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
+import 'package:geolocator/geolocator.dart';
+
 import 'auth_api.dart';
 
 class RideApi {
   const RideApi(this.token);
 
   final String token;
+
+  Future<void> setOnline(bool online) async {
+    Map<String, double>? point;
+    if (online) {
+      if (!await Geolocator.isLocationServiceEnabled()) {
+        throw Exception('Turn on GPS to go online.');
+      }
+      var permission = await Geolocator.checkPermission();
+      if (permission == LocationPermission.denied) {
+        permission = await Geolocator.requestPermission();
+      }
+      if (permission != LocationPermission.always &&
+          permission != LocationPermission.whileInUse) {
+        throw Exception('Allow location access to go online.');
+      }
+      final fix = await Geolocator.getCurrentPosition(
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.high,
+          timeLimit: Duration(seconds: 12),
+        ),
+      );
+      if (DateTime.now().difference(fix.timestamp).inSeconds > 30) {
+        throw Exception('Location is outdated. Retry outdoors.');
+      }
+      point = {'latitude': fix.latitude, 'longitude': fix.longitude};
+    }
+    await _send('/rides/presence', body: {'point': point});
+  }
 
   Future<List<Map<String, dynamic>>> list({required bool driver}) async {
     final data = await _send(driver ? '/rides/available' : '/rides/mine');

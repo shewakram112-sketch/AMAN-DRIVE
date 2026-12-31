@@ -33,6 +33,10 @@ class MobileTest(unittest.TestCase):
             migration = Path("migrations/033_customer_profile.sql").read_text()
             for _ in range(2):
                 db.execute(migration.strip().removeprefix("BEGIN;").removesuffix("COMMIT;"))
+        if self._testMethodName != "test_previous_schema":
+            dispatch = Path("migrations/034_driver_presence.sql").read_text()
+            for _ in range(2):
+                db.execute(dispatch.strip().removeprefix("BEGIN;").removesuffix("COMMIT;"))
         self.db = db
 
         class Connection:
@@ -229,6 +233,7 @@ class MobileTest(unittest.TestCase):
             body = dict(decision="approved", reason="Local review", expected_revision=0)
             self.call(review, admin, body, 422)
             self.call(review, admin, dict(body, documents_reviewed=True))
+            self.online(driver)
         ride = self.call("/rides",customer,dict(pickup="Start",dropoff="End",
                          booking_mode="local_city",vehicle_type="bike"),201)
         path = f"/rides/{ride['id']}"
@@ -245,6 +250,81 @@ class MobileTest(unittest.TestCase):
         self.call(path+"/start",second,{})
         self.call(path+"/complete",second,{})
         self.assertEqual(self.call("/rides/mine",customer)[0]["status"],"completed")
+
+
+    def online(self, token, latitude=24.86, longitude=67.01):
+        self.call("/rides/presence", token, {"point": dict(latitude=latitude, longitude=longitude)})
+
+    def approved(self, vehicle="bike"):
+        token = self.login(self.phone(), "driver")
+        uid = self.call("/auth/me", token)["user_id"]
+        self.db.execute("UPDATE driver_profiles SET approval_status='approved', reviewed_at=now() WHERE user_id=%s",
+                        (uid,))
+        self.db.execute("INSERT INTO driver_applications (user_id,status,submitted_revision,details) "
+                        "VALUES (%s,'approved',0,jsonb_build_object('vehicle_type',%s::text))", (uid, vehicle))
+        return token
+
+    def booking(self, lat, lon, **options):
+        customer = self.login(self.phone(), "customer")
+        self.call("/auth/profile/customer", customer, {"name": "Test rider"}, 204)
+        ride = self.call("/rides", customer, dict(pickup="Start", dropoff="End", booking_mode="local_city",
+                         vehicle_type="bike", pickup_latitude=lat, pickup_longitude=lon, **options), 201)
+        return customer, ride
+
+    def test_unlimited_distance_and_availability(self):
+        driver = self.approved()
+        _, far = self.booking(31.52, 74.35)
+        _, near = self.booking(24.861, 67.012)
+        _, manual = self.booking(None, None)
+        accept = f"/rides/{far['id']}/accept"
+
+        def ids():
+            return [row["id"] for row in self.call("/rides/available", driver)]
+
+        self.assertEqual(ids(), [])
+        self.call(accept, driver, {}, 409)
+        self.online(driver)
+        self.assertEqual(ids(), [near["id"], far["id"], manual["id"]])
+        self.online(driver, 31.52, 74.35)
+        self.assertEqual(ids()[0], far["id"])
+        self.db.execute("UPDATE driver_presence SET seen_at=now()-interval '2 minutes'")
+        self.assertEqual(ids(), [])
+        self.call(accept, driver, {}, 409)
+        self.online(driver)
+        other = self.approved("rickshaw")
+        self.online(other)
+        self.assertEqual(self.call("/rides/available", other), [])
+        self.call(accept, other, {}, 409)
+        self.call(accept, driver, {})
+        self.assertEqual(ids(), [])
+        self.call(f"/rides/{near['id']}/accept", driver, {}, 409)
+        self.call(f"/rides/{far['id']}/start", driver, {})
+        self.assertEqual(ids(), [])
+        self.call(f"/rides/{far['id']}/complete", driver, {})
+        self.assertIn(near["id"], ids())
+        self.call("/rides/presence", driver, {"point": None})
+        self.assertEqual(ids(), [])
+
+    def test_distant_five_quotes(self):
+        customer, ride = self.booking(31.52, 74.35, multi_offer=True, offer_paisa=100000,
+                                      destination_point=dict(latitude=31.55, longitude=74.36))
+        path = f"/rides/{ride['id']}/offers"
+        drivers = [self.approved() for _ in range(6)]
+        body = dict(offer_id=ride["offer"]["id"], driver_location=dict(latitude=24.86, longitude=67.01))
+        self.call(path+"/driver-assent", drivers[0], body, 404)
+        with patch.object(rides, "_road_leg", return_value=(10000, 900)), patch.object(
+                rides, "_estimate_negotiated_fare", return_value={"commission_bps": 1000}):
+            for index, driver in enumerate(drivers):
+                self.online(driver)
+                self.call(path+"/driver-assent", driver, body, 200 if index < 5 else 409)
+        rows = self.db.execute("SELECT id FROM ride_driver_quotes WHERE ride_id=%s ORDER BY id",
+                               (ride["id"],)).fetchall()
+        self.assertEqual(len(rows), 5)
+        choice = {"quote_id": rows[0][0]}
+        self.call("/rides/presence", drivers[0], {"point": None})
+        self.call(path+"/select-driver", customer, choice, 409)
+        self.online(drivers[0])
+        self.call(path+"/select-driver", customer, choice)
 
 
 if __name__ == "__main__":

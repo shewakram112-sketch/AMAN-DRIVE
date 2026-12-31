@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 from psycopg.errors import UniqueViolation
 from psycopg.rows import dict_row
-from auth import customer_profile_ready, connect_db, current_user, require_approved_driver, mobile_schema_ready
+from auth import bearer, token_digest, customer_profile_ready, connect_db, current_user, require_approved_driver, mobile_schema_ready
 from fares import BookingMode, DEFAULT_COMMISSION_BPS, VehicleType, estimate_fare, transport_commission
 
 router = APIRouter(prefix="/rides", tags=["rides"])
@@ -181,21 +181,57 @@ def _require_commission_current(cur, driver_id, *, customer=False):
         raise HTTPException(409, message)
 
 
+class Presence(BaseModel):
+    point: RoutePoint | None
+
+
+@router.post("/presence")
+def update_presence(body: Presence, user=Depends(require_approved_driver),
+                    credentials=Depends(bearer)):
+    uid = user["user_id"]
+    session = token_digest(credentials.credentials)
+    with connect_db() as conn:
+        if body.point is None:
+            conn.execute("DELETE FROM driver_presence WHERE driver_id=%s AND session_hash=%s",
+                         (uid, session))
+        else:
+            conn.execute("""
+                INSERT INTO driver_presence (driver_id,session_hash,latitude,longitude)
+                VALUES (%s,%s,%s,%s)
+                ON CONFLICT (driver_id) DO UPDATE SET
+                    session_hash=excluded.session_hash, latitude=excluded.latitude,
+                    longitude=excluded.longitude, seen_at=clock_timestamp()
+            """, (uid, session, body.point.latitude, body.point.longitude))
+    return {"online": body.point is not None}
+
+
+def _matches(cur, ride_id, uid):
+    cur.execute("""
+        SELECT 1 FROM rides WHERE id=%s AND status='requested'
+          AND EXISTS (SELECT 1 FROM available_driver_locations d
+                      WHERE d.driver_id=%s AND d.category=rides.vehicle_type)
+    """, (ride_id, uid))
+    return cur.fetchone() is not None
+
+
+def _require_match(cur, ride_id, uid):
+    if not _matches(cur, ride_id, uid):
+        raise HTTPException(409, "Driver is no longer available for this ride")
+
+
 @router.get("/available")
 def list_available_rides(user=Depends(require_approved_driver)):
     with connect_db() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
             _require_commission_current(cur, user["user_id"])
-            migrated = mobile_schema_ready(conn)
-            declined = """
-                AND NOT EXISTS (SELECT 1 FROM ride_declines d
-                                WHERE d.ride_id=rides.id AND d.driver_user_id=%s)
-            """ if migrated else ""
+            if not mobile_schema_ready(conn):
+                return []
             cur.execute(
                 """
                 SELECT id, pickup, dropoff, status, created_at, booking_mode, vehicle_type,
                        EXISTS (SELECT 1 FROM ride_negotiations WHERE ride_id = rides.id) AS negotiated
                 FROM rides
+                JOIN available_driver_locations d ON d.driver_id=%s AND d.category=rides.vehicle_type
                 WHERE status = 'requested'
                   AND driver_user_id IS NULL
                   AND customer_user_id <> %s
@@ -210,14 +246,15 @@ def list_available_rides(user=Depends(require_approved_driver)):
                       SELECT 1 FROM ride_driver_offer_skips AS skip
                       WHERE skip.ride_id = rides.id AND skip.driver_user_id = %s
                   )
-                  """ + declined + """
-                  AND (vehicle_type IS NULL OR vehicle_type = (
-                      SELECT details ->> 'vehicle_type'
-                      FROM driver_applications WHERE user_id = %s
-                  ))
-                ORDER BY created_at ASC, id ASC
+                  AND NOT EXISTS (SELECT 1 FROM ride_declines d
+                      WHERE d.ride_id=rides.id AND d.driver_user_id=%s)
+                -- Great-circle proximity orders requests but never limits eligibility.
+                ORDER BY sin(radians(d.latitude-pickup_latitude)/2)^2
+                       + cos(radians(d.latitude))*cos(radians(pickup_latitude))
+                       * sin(radians(d.longitude-pickup_longitude)/2)^2 ASC NULLS LAST,
+                       created_at ASC, id ASC
                 """,
-                (user["user_id"],) * (5 if migrated else 4),
+                (user["user_id"],) * 5,
             )
             return cur.fetchall()
 
@@ -319,6 +356,8 @@ def decline_ride(ride_id: int, user=Depends(require_approved_driver)):
     with connect_db() as conn:
         if not mobile_schema_ready(conn):
             raise HTTPException(503, "Declining rides is not available yet")
+        with conn.cursor() as cur:
+            _require_match(cur, ride_id, uid)
         ride = conn.execute(
             """SELECT id FROM rides WHERE id=%s AND status='requested'
                AND driver_user_id IS NULL AND customer_user_id<>%s
@@ -343,6 +382,7 @@ def accept_ride(
         with connect_db() as conn:
             with conn.cursor(row_factory=dict_row) as cur:
                 _require_commission_current(cur, user["user_id"])
+                _require_match(cur, ride_id, user["user_id"])
                 if mobile_schema_ready(conn):
                     cur.execute("SELECT id FROM rides WHERE id=%s FOR UPDATE", (ride_id,))
                     cur.execute("SELECT 1 FROM ride_declines WHERE ride_id=%s AND driver_user_id=%s",
@@ -434,7 +474,8 @@ def _negotiation_participant(
                     (uid, allow_skipped, ride_id, uid),
                 )
                 application = cur.fetchone()
-                if application is not None and application["vehicle_type"] == ride["vehicle_type"]:
+                if (application is not None and application["vehicle_type"] == ride["vehicle_type"]
+                        and _matches(cur, ride_id, uid)):
                     return ride, "driver"
             if include_quote_outcome and ride["multi_offer"]:
                 cur.execute(
@@ -543,6 +584,7 @@ def counter_fare_offer(ride_id: int, body: Counteroffer, user=Depends(current_us
         with conn.cursor(row_factory=dict_row) as cur:
             ride, role = _negotiation_participant(cur, ride_id, user, lock=True)
             if role == "driver":
+                _require_match(cur, ride_id, user["user_id"])
                 _require_commission_current(cur, user["user_id"])
             cur.execute("SELECT clock_timestamp() AS now")
             if ride["status"] != "requested" or ride["expires_at"] <= cur.fetchone()["now"]:
@@ -734,6 +776,7 @@ def assent_to_fare(ride_id: int, body: DriverAssent, user=Depends(require_approv
             cur.execute("SELECT count(*) AS total FROM ride_driver_quotes WHERE ride_id = %s", (ride_id,))
             if cur.fetchone()["total"] >= 5:
                 raise HTTPException(409, "This ride already has five driver quotes")
+        _require_match(cur, ride_id, user["user_id"])
         _require_eligible_driver(cur, user["user_id"], ride["vehicle_type"])
         _require_commission_current(cur, user["user_id"])
         fare = _estimate_negotiated_fare(conn, ride, trip, approach)
@@ -809,6 +852,7 @@ def select_driver_quote(ride_id: int, body: QuoteSelection, user=Depends(current
         cur.execute("SELECT clock_timestamp() AS now")
         if ride["status"] != "requested" or ride["expires_at"] <= cur.fetchone()["now"]:
             raise HTTPException(409, "Fare negotiation has closed")
+        _require_match(cur, ride_id, quote["driver_user_id"])
         _require_eligible_driver(cur, quote["driver_user_id"], ride["vehicle_type"])
         _require_commission_current(cur, quote["driver_user_id"], customer=True)
         cur.execute(
@@ -855,6 +899,7 @@ def lock_customer_fare(ride_id: int, body: OfferSelection, user=Depends(current_
             driver_id = ride["driver_user_id"]
             if driver_id is None or assent is None:
                 raise HTTPException(409, "Driver assent is required for this offer")
+            _require_match(cur, ride_id, driver_id)
             _require_eligible_driver(cur, driver_id, ride["vehicle_type"])
             _require_commission_current(cur, driver_id, customer=True)
             fare = _estimate_negotiated_fare(

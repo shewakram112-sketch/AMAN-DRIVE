@@ -7,6 +7,9 @@ import 'package:flutter_test/flutter_test.dart';
 class _RideApi extends RideApi {
   _RideApi() : super('test-session');
 
+  @override
+  Future<void> setOnline(bool online) async {}
+
   final rides = <Map<String, dynamic>>[];
   int deletionRequests = 0;
 
@@ -381,6 +384,8 @@ void main() {
       MaterialApp(home: RideScreen(api: api, driver: true)),
     );
     await tester.pumpAndSettle();
+    await tester.tap(find.text('Offline'));
+    await tester.pumpAndSettle();
     final offers = find.text('Fare offers');
     await tester.ensureVisible(offers);
     await tester.tap(offers);
@@ -574,6 +579,8 @@ void main() {
       );
       await tester.pumpAndSettle();
 
+      await tester.tap(find.text('Offline'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Accept'));
       await tester.pumpAndSettle();
 
